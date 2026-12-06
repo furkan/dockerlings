@@ -47,12 +47,31 @@ Use ↑↓ to navigate • c to check your solution • h for hints • q to qui
 > **Windows:** run these commands in **Git Bash** or **WSL**. The checks are bash scripts.
 > From PowerShell or cmd, `bash` may start WSL, which cannot read Windows paths.
 
-## Test a solution manually (optional)
+## Without the TUI
+
+Every action in the TUI is also a plain command. Run them anywhere in the repository; inside an
+exercise directory the exercise id is optional.
 
 ```bash
-cd exercises/core-01
-bash check.sh   # see detailed feedback
+./bin/dockerlings list            # exercises and your progress
+./bin/dockerlings show core-01    # the instructions
+./bin/dockerlings check core-01   # verify your solution, with detailed feedback
+./bin/dockerlings hint core-01    # stuck?
 ```
+
+Add `--json` to any of them for output a script or an AI assistant can read.
+
+## Learning with an AI assistant
+
+Using Claude Code, Codex or another coding agent? Open it in this repository. `AGENTS.md`
+(which `CLAUDE.md` imports) tells it to **tutor** you instead of solving the exercises: it
+asks questions, runs read-only `docker` commands and `dockerlings check --json` to see what
+went wrong, and gives hints step by step. It shows a full solution only if you ask for one.
+
+You can ask it to switch modes at any time:
+
+- **"Review mode"**: you write the solution, and it reviews it like a senior engineer would.
+- **"Pair mode"**: it writes part of a solution, and you finish it.
 
 ## Made for
 

@@ -2,59 +2,85 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"log"
 	"os"
+	"strings"
 
-	"github.com/furkan/dockerlings/internal/exercises"
-	"github.com/furkan/dockerlings/internal/progress"
+	"github.com/furkan/dockerlings/internal/course"
 	"github.com/furkan/dockerlings/internal/tui"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
 )
 
+// startExercise is the exercise directory the command was started in, if
+// any. Commands use it when no exercise id is given.
+var startExercise string
+
+// enterRoot moves to the repository root, so dockerlings works from any
+// directory inside it: exercises, prompts and progress are all read from there.
+func enterRoot() error {
+	wd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	root, err := course.FindRoot(wd)
+	if err != nil {
+		return err
+	}
+	startExercise = course.ExerciseAt(root, wd)
+	return os.Chdir(root)
+}
+
 var watchCmd = &cobra.Command{
 	Use:   "watch",
-	Short: "Starts the interactive TUI to watch exercises",
-	Run: func(cmd *cobra.Command, args []string) {
-		// 1. Load the exercises and progress data first.
-		cfg, err := exercises.LoadConfig()
+	Short: "Start the interactive TUI",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		c, err := course.Load()
 		if err != nil {
-			log.Fatalf("Failed to load exercises: %v", err)
+			return err
 		}
 
-		prog, err := progress.Load()
-		if err != nil {
-			log.Fatalf("Failed to load progress: %v", err)
-		}
-
-		// 2. Create the initial TUI model with the loaded data.
-		model := tui.NewModel(cfg.Exercises, prog)
-
-		// 3. Create a new Bubble Tea program.
-		// This takes our model and prepares it to run.
 		p := tea.NewProgram(
-			model,
+			tui.NewModel(c),
 			tea.WithAltScreen(),
 			tea.WithMouseCellMotion(),
 		)
 
-		// 4. Run the program. This will take over the terminal window
-		// until the user quits.
-		if _, err := p.Run(); err != nil {
-			fmt.Printf("There was an error: %v\n", err)
-			os.Exit(1)
-		}
+		// Run takes over the terminal until the user quits.
+		_, err = p.Run()
+		return err
 	},
 }
 
 func main() {
-	rootCmd := &cobra.Command{Use: "dockerlings"}
-	rootCmd.AddCommand(watchCmd)
+	rootCmd := &cobra.Command{
+		Use:   "dockerlings",
+		Short: "Learn Docker by doing",
+		Long: `Learn Docker by doing.
+
+Use "dockerlings watch" for the interactive TUI, or the plain commands below
+from a shell or an AI coding assistant. Commands that take an exercise id
+default to the exercise directory you are in, or else your current exercise.`,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			// help and shell completion must work outside the repository too.
+			if cmd.Name() == "help" || strings.HasPrefix(cmd.CommandPath(), "dockerlings completion") {
+				return nil
+			}
+			return enterRoot()
+		},
+	}
+	rootCmd.AddCommand(watchCmd, listCmd(), showCmd(), hintCmd(), checkCmd())
 
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		if errors.Is(err, errCheckFailed) {
+			os.Exit(1) // the check already explained why
+		}
+		fmt.Fprintln(os.Stderr, "dockerlings:", err)
+		os.Exit(2)
 	}
 }

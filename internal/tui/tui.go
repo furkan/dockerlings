@@ -2,13 +2,13 @@
 package tui
 
 import (
+	"context"
 	"fmt"
-	"os/exec"
-	"path/filepath"
+	"io"
 	"strings"
 
+	"github.com/furkan/dockerlings/internal/course"
 	"github.com/furkan/dockerlings/internal/exercises"
-	"github.com/furkan/dockerlings/internal/progress"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/viewport"
@@ -143,8 +143,7 @@ type checkResultMsg struct {
 //
 // ──────────────────────────────────────────────────────────────
 type model struct {
-	exercises     []exercises.Exercise
-	progress      *progress.Progress
+	course        *course.Course
 	spinner       spinner.Model
 	viewport      viewport.Model
 	cursor        int
@@ -156,8 +155,8 @@ type model struct {
 	termHeight    int
 }
 
-// NewModel creates a new TUI model with the given exercises and progress
-func NewModel(exs []exercises.Exercise, prog *progress.Progress) model {
+// NewModel creates a new TUI model for the given course
+func NewModel(c *course.Course) model {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
 	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
@@ -165,11 +164,10 @@ func NewModel(exs []exercises.Exercise, prog *progress.Progress) model {
 	vp := viewport.New(minTermWidth, minTermHeight)
 
 	m := model{
-		exercises:     exs,
-		progress:      prog,
+		course:        c,
 		spinner:       s,
 		viewport:      vp,
-		cursor:        findFirstIncompleteExercise(exs, prog),
+		cursor:        firstIncompleteIndex(c),
 		statusMessage: "Ready.",
 		termWidth:     minTermWidth,
 		termHeight:    minTermHeight,
@@ -277,8 +275,8 @@ func (m *model) handleCheckResult(msg checkResultMsg) {
 	m.isChecking = false
 	if msg.success {
 		m.statusMessage = "Correct! Exercise complete."
-		m.progress.Add(msg.id)
-		_ = m.progress.Save()
+		m.course.Progress.Add(msg.id)
+		_ = m.course.Progress.Save()
 	} else {
 		// Show the checker's own explanation so the learner knows what to fix.
 		m.checkOutput = msg.output
@@ -376,7 +374,7 @@ func (m model) renderFooter(totalWidth int) string {
 func (m model) renderExerciseList(titleWidth int) string {
 	var builder strings.Builder
 
-	for i, ex := range m.exercises {
+	for i, ex := range m.course.Exercises {
 		if i > 0 {
 			builder.WriteString("\n") // no trailing newline: it adds a blank row
 		}
@@ -392,15 +390,14 @@ func (m model) formatExerciseItem(index int, ex exercises.Exercise, title string
 		return appStyles.selectedStyle.Render(symbolSelected + " " + title)
 	}
 
-	if m.progress.IsCompleted(ex.ID) {
+	switch m.course.State(ex) {
+	case course.StateDone:
 		return appStyles.completedStyle.Render(symbolCompleted + " " + title)
-	}
-
-	if ex.DependsOn != "" && !m.progress.IsCompleted(ex.DependsOn) {
+	case course.StateLocked:
 		return appStyles.lockedStyle.Render(symbolLocked + " " + title)
+	default:
+		return appStyles.listItemStyle.Render(title)
 	}
-
-	return appStyles.listItemStyle.Render(title)
 }
 
 // getStatusText returns the current status message with spinner if checking
@@ -427,7 +424,7 @@ func (m *model) moveCursorUp() {
 
 // moveCursorDown moves the cursor down in the exercise list
 func (m *model) moveCursorDown() {
-	if m.cursor < len(m.exercises)-1 {
+	if m.cursor < len(m.course.Exercises)-1 {
 		m.cursor++
 		m.loadPrompt()
 	}
@@ -435,9 +432,9 @@ func (m *model) moveCursorDown() {
 
 // checkExercise initiates the check process for the current exercise
 func (m *model) checkExercise() tea.Cmd {
-	cur := m.exercises[m.cursor]
+	cur := m.course.Exercises[m.cursor]
 
-	if cur.DependsOn != "" && !m.progress.IsCompleted(cur.DependsOn) {
+	if m.course.State(cur) == course.StateLocked {
 		m.statusMessage = appStyles.errorStyle.Render("Complete previous exercise first.")
 		return nil
 	}
@@ -492,7 +489,7 @@ func (m model) pageContent() (string, error) {
 		file, heading = "hint.md", "HINT\n\n"
 	}
 
-	text, err := exercises.LoadFileContent(m.exercises[m.cursor].ID, file)
+	text, err := exercises.LoadFileContent(m.course.Exercises[m.cursor].ID, file)
 	if err != nil {
 		return "", fmt.Errorf("error loading %s: %w", file, err)
 	}
@@ -503,29 +500,17 @@ func (m model) pageContent() (string, error) {
 	return rendered, nil
 }
 
-// runCheck executes the exercise check script
+// runCheck executes the exercise check script. It only runs the script: the
+// progress is updated in Update, so the model is never changed from this
+// goroutine.
 func (m model) runCheck() tea.Cmd {
+	cur := m.course.Exercises[m.cursor]
 	return func() tea.Msg {
-		cur := m.exercises[m.cursor]
-
-		// Same base as prompts and progress: the current working directory.
-		exerciseDir, err := filepath.Abs(filepath.Join("exercises", cur.ID))
+		res, err := course.Run(context.Background(), course.Dir(cur), io.Discard)
 		if err != nil {
 			return checkResultMsg{success: false, id: cur.ID, output: err.Error()}
 		}
-		script := filepath.Join(exerciseDir, "check.sh")
-
-		// "bash" is looked up on PATH: /bin/bash does not exist on Windows
-		// (Git Bash) or NixOS.
-		cmd := exec.Command("bash", script)
-		cmd.Dir = exerciseDir
-
-		out, err := cmd.CombinedOutput()
-		output := string(out)
-		if err != nil && output == "" {
-			output = err.Error()
-		}
-		return checkResultMsg{success: err == nil, id: cur.ID, output: output}
+		return checkResultMsg{success: res.Passed, id: cur.ID, output: res.Output}
 	}
 }
 
@@ -535,14 +520,11 @@ func (m model) runCheck() tea.Cmd {
 //
 // ──────────────────────────────────────────────────────────────
 
-// findFirstIncompleteExercise returns the index of the first incomplete exercise
-func findFirstIncompleteExercise(exs []exercises.Exercise, prog *progress.Progress) int {
-	for i, ex := range exs {
-		if !prog.IsCompleted(ex.ID) {
-			return i
-		}
-	}
-	return 0
+// firstIncompleteIndex returns the index of the first incomplete exercise, or
+// the first exercise when all are done.
+func firstIncompleteIndex(c *course.Course) int {
+	i, _ := c.CurrentIndex()
+	return i
 }
 
 // calculatePaneHeight returns the content height shared by both panes. It is
@@ -550,7 +532,7 @@ func findFirstIncompleteExercise(exs []exercises.Exercise, prog *progress.Progre
 // two panes always end on the same row.
 func (m model) calculatePaneHeight() int {
 	height := m.termHeight - footerHeight - borderOverhead
-	return max(height, minPaneHeight, len(m.exercises)+1)
+	return max(height, minPaneHeight, len(m.course.Exercises)+1)
 }
 
 // calculateListPaneWidth returns the appropriate list pane width
