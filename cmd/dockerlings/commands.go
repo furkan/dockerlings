@@ -225,9 +225,7 @@ func checkCmd() *cobra.Command {
 			} else {
 				fmt.Printf("Checking %s · %s\n\n", ex.ID, ex.Title)
 			}
-			// The check runs in its own process group, so Ctrl-C reaches it
-			// through ctx: it stops and cleans up before we exit.
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+			ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
 			defer stop()
 			res, err := c.Check(ctx, ex, live, nil)
 			if err != nil {

@@ -2,10 +2,13 @@ package course
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -173,5 +176,100 @@ func TestCancelRunsCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(mark); err != nil {
 		t.Fatal("the cleanup trap did not run")
+	}
+}
+
+func TestEventTailSplitLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	tail := &eventTail{path: path}
+	line := `{"type":"info","message":"Building"}` + "\n"
+	half := len(line) / 2
+	if err := os.WriteFile(path, []byte(line[:half]), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if evs := tail.next(); len(evs) != 0 {
+		t.Fatalf("half a line gave events: %+v", evs)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(line[half:])
+	f.Close()
+	if evs := tail.next(); len(evs) != 1 || evs[0].Message != "Building" {
+		t.Fatalf("the finished line gave %+v, want one Building event", evs)
+	}
+}
+
+func TestMarkDoneKeepsOtherProcessesProgress(t *testing.T) {
+	t.Chdir(t.TempDir())
+	// This process loaded progress before another one finished "b".
+	c := New([]exercises.Exercise{{ID: "a"}, {ID: "b"}}, &progress.Progress{})
+	other := &progress.Progress{CompletedIDs: []string{"b"}}
+	if err := other.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.MarkDone("a"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := progress.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !saved.IsCompleted("a") || !saved.IsCompleted("b") {
+		t.Fatalf("saved %v, want a and b", saved.CompletedIDs)
+	}
+}
+
+func TestRunRefusesWhileAnotherCheckRuns(t *testing.T) {
+	dir := fakeExercise(t, `log_success "ran"`)
+	lock := filepath.Join(filepath.Dir(dir), lockFile)
+
+	// Held by a live process (this one): refused.
+	if err := os.WriteFile(lock, []byte(strconv.Itoa(os.Getpid())), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(context.Background(), dir, io.Discard, nil); !errors.Is(err, ErrBusy) {
+		t.Fatalf("err = %v, want ErrBusy", err)
+	}
+
+	// Left by a process that is gone: taken over, and released after.
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Skip("no true command:", err)
+	}
+	if err := os.WriteFile(lock, []byte(strconv.Itoa(gone.Process.Pid)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(context.Background(), dir, io.Discard, nil)
+	if err != nil || !res.Passed {
+		t.Fatalf("stale lock: %v %+v", err, res)
+	}
+	if _, err := os.Stat(lock); !os.IsNotExist(err) {
+		t.Fatal("the lock was not released")
+	}
+}
+
+// When nothing reads the check's output any more (the TUI quit, the terminal
+// closed), its writes raise SIGPIPE. The cleanup must still reach docker.
+func TestCleanupRunsWhenOutputIsClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no SIGPIPE on Windows")
+	}
+	dir := fakeExercise(t, `CONTAINERS_TO_CLEAN+=("c1"); sleep 0.3; log_info "nobody reads this"; log_info "or this"`)
+	bin := t.TempDir()
+	mark := filepath.Join(bin, "calls")
+	fake := "#!/bin/sh\necho \"$*\" >> " + mark + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// `| true` closes the pipe at once, as a dead reader would.
+	cmd := exec.Command("bash", "-c", "bash check.sh | true")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_ = cmd.Run()
+	calls, _ := os.ReadFile(mark)
+	if !strings.Contains(string(calls), "rm -fv c1") {
+		t.Fatalf("cleanup never removed the container; docker calls: %q", calls)
 	}
 }

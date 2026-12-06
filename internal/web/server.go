@@ -10,14 +10,15 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
 	"regexp"
+	"runtime"
 	"sync"
 
 	"github.com/furkan/dockerlings/internal/course"
@@ -42,8 +43,6 @@ const csrfHeader = "X-Dockerlings"
 type Server struct {
 	exercises []exercises.Exercise
 	markdown  goldmark.Markdown
-
-	checking sync.Mutex // one check at a time: checks share ports and names
 
 	mu         sync.Mutex
 	lastResult map[string]*course.Result // by exercise id, for the assistant bundle
@@ -211,12 +210,13 @@ func (s *Server) handleAssistant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
+	files := learnerFiles(course.Dir(ex))
 	snap := readSnapshot(r.Context())
-	snap.markRelevant(ex.ID, exerciseNames(course.Dir(ex)))
+	snap.markRelevant(ex.ID, exerciseNames(course.Dir(ex), files))
 	s.mu.Lock()
 	last := s.lastResult[ex.ID]
 	s.mu.Unlock()
-	writeJSON(w, map[string]string{"text": assistantPrompt(ex, prompt, learnerFiles(course.Dir(ex)), last, snap)})
+	writeJSON(w, map[string]string{"text": assistantPrompt(ex, prompt, files, last, snap)})
 }
 
 func (s *Server) handleDocker(w http.ResponseWriter, r *http.Request) {
@@ -224,7 +224,8 @@ func (s *Server) handleDocker(w http.ResponseWriter, r *http.Request) {
 	if id := r.URL.Query().Get("exercise"); id != "" {
 		for _, ex := range s.exercises {
 			if ex.ID == id {
-				snap.markRelevant(ex.ID, exerciseNames(course.Dir(ex)))
+				dir := course.Dir(ex)
+				snap.markRelevant(ex.ID, exerciseNames(dir, learnerFiles(dir)))
 			}
 		}
 	}
@@ -236,9 +237,7 @@ func (s *Server) handleDocker(w http.ResponseWriter, r *http.Request) {
 //	output  {"text": "..."}             check output, whole lines
 //	event   {"type","message","hint"}   a step, as checker_lib.sh reports it
 //	result  {"passed", "failure", "next", "next_title"}
-//	error   {"error": "..."}            the check could not run
-//
-// Closing the connection cancels the check; it still cleans up.
+//	error   {"error": "..."}            the check could not run, or another runs
 func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 	c, ex, ok := s.exercise(w, r)
 	if !ok {
@@ -248,11 +247,6 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, fmt.Errorf("%s is locked: finish %s first", ex.ID, ex.DependsOn))
 		return
 	}
-	if !s.checking.TryLock() {
-		writeError(w, http.StatusConflict, errors.New("another check is still running"))
-		return
-	}
-	defer s.checking.Unlock()
 
 	flusher, _ := w.(http.Flusher)
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -266,7 +260,15 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := &lineWriter{emit: func(text string) { send("output", map[string]string{"text": text}) }}
-	res, err := c.Check(r.Context(), ex, out, func(ev course.Event) { send("event", ev) })
+	// Closing the tab cancels the check, which then cleans up. Windows can
+	// only kill a cancelled check, skipping its cleanup, so there the check
+	// runs to its end instead.
+	ctx := r.Context()
+	if runtime.GOOS == "windows" {
+		ctx = context.WithoutCancel(ctx)
+	}
+	// One check at a time, across processes: course.Run returns ErrBusy.
+	res, err := c.Check(ctx, ex, out, func(ev course.Event) { send("event", ev) })
 	out.Flush()
 	if err != nil {
 		send("error", map[string]string{"error": err.Error()})

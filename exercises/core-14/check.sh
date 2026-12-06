@@ -12,7 +12,7 @@ PROJECT_NAME=$(basename "$PWD")
 COMPOSE_NETWORK_NAME="${PROJECT_NAME}_${NETWORK_NAME}"
 
 cleanup() {
-  log_info "Shutting down Docker Compose project..."
+  log_cleanup "Shutting down Docker Compose project..."
   if [ -f "$COMPOSE_FILE" ]; then
     # -v removes named volumes, --rmi removes images
     docker compose down -v --rmi local --remove-orphans >/dev/null 2>&1 || true

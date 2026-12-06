@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 
 	"github.com/furkan/dockerlings/internal/course"
 	"github.com/furkan/dockerlings/internal/tui"
@@ -13,6 +14,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/spf13/cobra"
 )
+
+// stopSignals end a running check, which then cleans up before dockerlings
+// exits: Ctrl-C, kill, and the terminal closing. The check runs in its own
+// process group, so it gets none of them directly.
+var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
 
 // startExercise is the exercise directory the command was started in, if
 // any. Commands use it when no exercise id is given.
@@ -69,7 +75,12 @@ default to the exercise directory you are in, or else your current exercise.`,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			// help and shell completion must work outside the repository too.
-			if cmd.Name() == "help" || strings.HasPrefix(cmd.CommandPath(), "dockerlings completion") {
+			// __complete is the hidden command the shell runs on Tab.
+			switch cmd.Name() {
+			case "help", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
+				return nil
+			}
+			if strings.HasPrefix(cmd.CommandPath(), "dockerlings completion") {
 				return nil
 			}
 			return enterRoot()

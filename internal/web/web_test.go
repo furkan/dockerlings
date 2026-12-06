@@ -3,10 +3,12 @@ package web
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -160,6 +162,8 @@ const inspectFixture = `[
   "Mounts":[{"Type":"volume","Name":"webdata","Destination":"/data","RW":true}]},
  {"Id":"bbbbbbbbbbbbbbbb","Name":"/quirky_turing","Config":{"Image":"docker.io/library/nginx:latest","Labels":{}},
   "State":{"Status":"exited","ExitCode":1},"NetworkSettings":{"Networks":{"bridge":{}}},"Mounts":[]},
+ {"Id":"eeeeeeeeeeeeeeee","Name":"/my-nginx","Config":{"Image":"nginx","Labels":{}},
+  "State":{"Status":"running"},"NetworkSettings":{"Networks":{"bridge":{}}},"Mounts":[]},
  {"Id":"cccccccccccccccc","Name":"/shop-redis-1","Config":{"Image":"nginx","Labels":{"com.docker.compose.project":"shop","com.docker.compose.service":"redis"}},
   "State":{"Status":"running"},"NetworkSettings":{"Networks":{"shop_default":{}}},"Mounts":[]},
  {"Id":"dddddddddddddddd","Name":"/x-cache-1","Config":{"Image":"redis","Labels":{"com.docker.compose.project":"x","com.docker.compose.service":"cache"}},
@@ -172,7 +176,11 @@ func TestSnapshotParsingAndRelevance(t *testing.T) {
 		Networks:   parseNetworks([]byte(`{"Name":"bridge","Driver":"bridge","Labels":""}` + "\n" + `{"Name":"web-net","Driver":"bridge","Labels":""}` + "\n" + `{"Name":"shop_default","Driver":"bridge","Labels":"com.docker.compose.project=shop"}` + "\n" + `{"Name":"x_default","Driver":"bridge","Labels":"com.docker.compose.project=x"}`)),
 		Volumes:    parseVolumes([]byte(`{"Name":"webdata","Driver":"local","Labels":""}` + "\n" + `{"Name":"` + strings.Repeat("f", 64) + `","Driver":"local","Labels":""}`)),
 	}
-	web := snap.Containers[0]
+	byName := map[string]Container{}
+	for _, c := range snap.Containers {
+		byName[c.Name] = c
+	}
+	web := byName["my-web"]
 	if web.Name != "my-web" || len(web.Ports) != 1 || web.Ports[0].HostPort != "8080" || web.Ports[0].ContainerPort != "80" {
 		t.Errorf("ports: IPv4 and IPv6 bindings of one port must merge: %+v", web.Ports)
 	}
@@ -186,18 +194,19 @@ func TestSnapshotParsingAndRelevance(t *testing.T) {
 	if !vol[strings.Repeat("f", 64)].Anonymous || vol["webdata"].Anonymous {
 		t.Errorf("anonymous volumes: %+v", snap.Volumes)
 	}
-	if snap.Containers[0].StartedAt == "" || snap.Containers[1].FinishedAt != "" {
-		t.Errorf("timestamps: %+v", snap.Containers[:2])
+	if web.StartedAt == "" || byName["quirky_turing"].FinishedAt != "" {
+		t.Errorf("timestamps: %+v %+v", web, byName["quirky_turing"])
 	}
 
 	// Exercise "x" names my-web and nginx (an unnamed nginx container
-	// counts), and owns Compose project "x". shop's nginx does not count.
+	// counts), and owns Compose project "x". Neither shop's nginx nor a
+	// my-nginx named in another exercise counts.
 	snap.markRelevant("x", map[string]bool{"my-web": true, "nginx": true})
 	got := map[string]bool{}
 	for _, c := range snap.Containers {
 		got[c.Name] = c.Relevant
 	}
-	want := map[string]bool{"my-web": true, "quirky_turing": true, "shop-redis-1": false, "x-cache-1": true}
+	want := map[string]bool{"my-web": true, "quirky_turing": true, "my-nginx": false, "shop-redis-1": false, "x-cache-1": true}
 	for name, w := range want {
 		if got[name] != w {
 			t.Errorf("container %s relevant = %v, want %v", name, got[name], w)
@@ -225,5 +234,51 @@ func TestImageRepo(t *testing.T) {
 		if got := imageRepo(in); got != want {
 			t.Errorf("imageRepo(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestLearnerFilesKeepComposeAndSkipSpecialFiles(t *testing.T) {
+	fakeRepo(t, "")
+	dir := filepath.Join("exercises", "x")
+	must(t, os.MkdirAll(filepath.Join(dir, "app"), 0o755))
+	for i := range maxFileCount + 5 {
+		must(t, os.WriteFile(filepath.Join(dir, "app", fmt.Sprintf("f%02d.txt", i)), []byte("x"), 0o644))
+	}
+	must(t, os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services: {}\n"), 0o644))
+	big := filepath.Join(t.TempDir(), "big")
+	must(t, os.WriteFile(big, make([]byte, maxFileSize*2), 0o644))
+	must(t, os.Symlink(big, filepath.Join(dir, "a-link")))
+
+	files := learnerFiles(dir)
+	if len(files) != maxFileCount {
+		t.Fatalf("got %d files, want the cap of %d", len(files), maxFileCount)
+	}
+	got := map[string]File{}
+	for _, f := range files {
+		got[f.Path] = f
+	}
+	if _, ok := got["compose.yaml"]; !ok {
+		t.Error("the cap dropped compose.yaml")
+	}
+	if l, ok := got["a-link"]; ok && (l.Content != "" || l.Note == "") {
+		t.Errorf("a symlink was read: %+v", l.Note)
+	}
+}
+
+func TestCheckRefusedWhileAnotherRuns(t *testing.T) {
+	srv := httptest.NewServer(fakeRepo(t, `log_success "ran"`).Handler())
+	defer srv.Close()
+	// Another dockerlings process (this one stands in) holds the check lock.
+	must(t, os.WriteFile(filepath.Join("exercises", ".check.lock"), []byte(strconv.Itoa(os.Getpid())), 0o644))
+
+	req, _ := http.NewRequest("POST", srv.URL+"/api/exercises/x/check", nil)
+	req.Header.Set(csrfHeader, "1")
+	res, err := http.DefaultClient.Do(req)
+	must(t, err)
+	defer res.Body.Close()
+	events, data := sse(t, res)
+	last := len(events) - 1
+	if last < 0 || events[last] != "error" || !strings.Contains(data[last]["error"].(string), "another check is running") {
+		t.Fatalf("events = %v %v, want an error naming the other check", events, data)
 	}
 }

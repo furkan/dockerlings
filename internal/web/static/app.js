@@ -182,7 +182,9 @@ function pickerKey(e) {
 
 async function select(id, tab) {
   if (!exById(id)) id = state.course.current || state.course.exercises[0].id;
-  if (id !== state.id || !state.exercise) {
+  // Load unless this exercise is already the one shown. Comparing with
+  // state.id is not enough: it changes before the fetch, which can fail.
+  if (state.exercise?.id !== id) {
     state.id = id;
     state.dockerKey = "";
     state.filesKey = "";
@@ -290,6 +292,13 @@ function renderStatus() {
     } else {
       parts = ["That was the last exercise. Well done."];
     }
+  } else if (state.running) {
+    // Another exercise is being checked, so c does nothing here yet.
+    const other = exById(state.running);
+    leadNode = h("span", { class: "spin keep-motion", "aria-hidden": "true" });
+    parts = [`Checking ${other.title}. `, h("span", { class: "quiet" }, "One check runs at a time.")];
+    goTo = other.id;
+    goLabel = `Go to ${exNumber(other.id)}`;
   } else if (ex.state === "locked") {
     leadNode = tag("out", "Locked");
     parts = [`Finish ${exById(ex.depends_on).title} first.`];
@@ -335,14 +344,26 @@ function renderDetails() {
   });
   $("steps").replaceChildren(...steps);
   $("details-actions").hidden = !(c.phase === "failed" || c.phase === "error");
-  $("output").textContent = stripAnsi(c.output);
+  setOutput(c.output);
+}
+
+// setOutput shows the check output and keeps following new lines while the
+// reader is at the bottom. It measures before writing: after, the content has
+// grown and the reader no longer looks to be at the bottom.
+function setOutput(text) {
+  const pre = $("output");
+  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
+  pre.textContent = stripAnsi(text);
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
 }
 
 // ── Check ───────────────────────────────────────────────────
 
 async function runCheck() {
   const ex = state.exercise;
-  if (state.running || !ex || ex.state === "locked") return;
+  // ex.id !== state.id: another exercise is still loading, and the switcher
+  // already names it; checking ex would check the wrong one.
+  if (state.running || !ex || ex.id !== state.id || ex.state === "locked") return;
   const id = ex.id;
   const c = { phase: "running", steps: [], output: "", result: null, error: "" };
   state.checks[id] = c;
@@ -366,10 +387,7 @@ async function runCheck() {
           outputQueued = true;
           requestAnimationFrame(() => {
             outputQueued = false;
-            const pre = $("output");
-            const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
-            pre.textContent = stripAnsi(c.output);
-            if (atBottom) pre.scrollTop = pre.scrollHeight;
+            setOutput(c.output);
           });
         }
       } else if (event === "event") {
@@ -391,9 +409,9 @@ async function runCheck() {
   } finally {
     state.running = null;
     await loadCourse().catch(() => {});
-    if (state.id === id && state.exercise) state.exercise.state = exById(id).state;
-    update();
-    renderBusy();
+    // Refresh whichever exercise is shown: a pass unlocks the next one.
+    if (state.exercise) state.exercise.state = exById(state.exercise.id).state;
+    renderStatus();
     pollDocker();
   }
 }
@@ -436,8 +454,13 @@ async function askAssistant() {
 // ── Your Docker ─────────────────────────────────────────────
 
 let dockerInflight = false;
+let dockerAgain = false; // a poll was asked for while one was in flight
 async function pollDocker() {
-  if (dockerInflight || !state.id) return;
+  if (!state.id) return;
+  if (dockerInflight) {
+    dockerAgain = true; // its answer may be for the exercise we just left
+    return;
+  }
   dockerInflight = true;
   const id = state.id;
   try {
@@ -450,9 +473,20 @@ async function pollDocker() {
     state.dockerKey = key;
     renderDocker(snap);
   } catch (err) {
-    renderDocker({ error: err.message, containers: [], networks: [], volumes: [] });
+    // Docker errors come inside a normal answer (snap.error); this is the
+    // dockerlings server itself not answering.
+    state.dockerKey = ""; // redraw as soon as it answers again
+    $("docker-sum").textContent = "";
+    $("docker-body").replaceChildren(h("div", { class: "unreach" },
+      h("b", {}, "dockerlings serve isn’t answering."),
+      h("p", {}, "Is it still running in your terminal? This updates by itself once it is."),
+      h("code", {}, err.message)));
   } finally {
     dockerInflight = false;
+    if (dockerAgain) {
+      dockerAgain = false;
+      pollDocker();
+    }
   }
 }
 
@@ -586,7 +620,9 @@ function setScope(scope) {
 // ── Wiring ──────────────────────────────────────────────────
 
 function route() {
-  const [id, tab] = decodeURIComponent(location.hash.slice(1)).split("/");
+  // Exercise ids are plain ASCII, so the hash needs no decoding (and a stray
+  // % would make decodeURIComponent throw).
+  const [id, tab] = location.hash.slice(1).split("/");
   select(id, ["files", "hint"].includes(tab) ? tab : "prompt").catch((err) => toast(err.message));
 }
 

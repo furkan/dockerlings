@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"os/signal"
 	"runtime"
@@ -52,7 +51,7 @@ other commands.`,
 			}
 			url := fmt.Sprintf("http://localhost:%d", ln.Addr().(*net.TCPAddr).Port)
 
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+			ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
 			defer stop()
 			srv := &http.Server{
 				Handler:           web.New(cfg.Exercises).Handler(),

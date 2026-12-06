@@ -44,6 +44,9 @@ go build -o bin/dockerlings$(go env GOEXE) ./cmd/dockerlings
 
 Use ↑↓ to navigate • c to check your solution • h for hints • q to quit
 
+> **Windows:** run these commands in **Git Bash** or **WSL**. The checks are bash scripts.
+> From PowerShell or cmd, `bash` may start WSL, which cannot read Windows paths.
+
 ## Prefer the browser?
 
 ```bash
@@ -64,12 +67,9 @@ commands in your own terminal, and the page adds:
 
 The server listens on `localhost` only.
 
-> **Windows:** run these commands in **Git Bash** or **WSL**. The checks are bash scripts.
-> From PowerShell or cmd, `bash` may start WSL, which cannot read Windows paths.
-
 ## Without the TUI
 
-Every action in the TUI and the web UI is also a plain command. Run them anywhere in the repository; inside an
+Everything the TUI does is also a plain command. Run them anywhere in the repository; inside an
 exercise directory the exercise id is optional.
 
 ```bash
@@ -98,3 +98,8 @@ You can ask it to switch modes at any time:
 - Beginners who want to understand Docker commands
 - Intermediate devs preparing for real-world container workflows
 - Anyone who learns best by breaking and fixing things
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how the project is laid out and how to build, test and add
+exercises.

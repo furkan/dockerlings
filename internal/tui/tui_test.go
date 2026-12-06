@@ -118,3 +118,32 @@ func TestMoveDownStartsAtTop(t *testing.T) {
 		}
 	}
 }
+
+// Quitting during a check stops it and waits for its cleanup; a second q
+// quits at once.
+func TestQuitDuringCheckWaitsForCleanup(t *testing.T) {
+	m := newTestModel(t, sizes[0])
+	stopped := false
+	m.isChecking = true
+	m.stopCheck = func() { stopped = true }
+
+	q := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")}
+	next, cmd := m.Update(q)
+	m = next.(model)
+	if !stopped || !m.quitting {
+		t.Fatal("q during a check must stop the check")
+	}
+	if cmd != nil {
+		if _, quit := cmd().(tea.QuitMsg); quit {
+			t.Fatal("q during a check must wait for its cleanup")
+		}
+	}
+
+	_, cmd = m.Update(checkResultMsg{id: "core-01"})
+	if cmd == nil {
+		t.Fatal("the check's end must quit")
+	}
+	if _, quit := cmd().(tea.QuitMsg); !quit {
+		t.Fatal("the check's end must quit")
+	}
+}

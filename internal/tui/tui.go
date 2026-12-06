@@ -149,6 +149,8 @@ type model struct {
 	cursor        int
 	statusMessage string
 	isChecking    bool
+	stopCheck     context.CancelFunc // cancels the running check
+	quitting      bool               // quit once the check has cleaned up
 	page          page
 	checkOutput   string // shown when page == pageOutput
 	termWidth     int
@@ -162,12 +164,13 @@ func NewModel(c *course.Course) model {
 	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
 
 	vp := viewport.New(minTermWidth, minTermHeight)
+	cursor, _ := c.CurrentIndex() // the first exercise when all are done
 
 	m := model{
 		course:        c,
 		spinner:       s,
 		viewport:      vp,
-		cursor:        firstIncompleteIndex(c),
+		cursor:        cursor,
 		statusMessage: "Ready.",
 		termWidth:     minTermWidth,
 		termHeight:    minTermHeight,
@@ -204,6 +207,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case checkResultMsg:
+		if m.quitting {
+			return m, tea.Quit
+		}
 		m.handleCheckResult(msg)
 	}
 
@@ -239,9 +245,16 @@ func (m *model) handleWindowResize(msg tea.WindowSizeMsg) {
 func (m *model) handleKeyPress(msg tea.KeyMsg) (bool, tea.Cmd) {
 	key := msg.String()
 
-	// Global controls
+	// Global controls. Quitting during a check first stops it, so it can
+	// remove its containers; pressing again quits at once.
 	if key == "ctrl+c" || key == "q" {
-		return true, tea.Quit
+		if !m.isChecking || m.quitting {
+			return true, tea.Quit
+		}
+		m.quitting = true
+		m.stopCheck()
+		m.statusMessage = "Stopping the check and cleaning up. Press q again to quit now."
+		return true, nil
 	}
 
 	// Ignore input while checking
@@ -275,8 +288,9 @@ func (m *model) handleCheckResult(msg checkResultMsg) {
 	m.isChecking = false
 	if msg.success {
 		m.statusMessage = "Correct! Exercise complete."
-		m.course.Progress.Add(msg.id)
-		_ = m.course.Progress.Save()
+		if err := m.course.MarkDone(msg.id); err != nil {
+			m.statusMessage = appStyles.errorStyle.Render("Passed, but saving progress failed: " + err.Error())
+		}
 	} else {
 		// Show the checker's own explanation so the learner knows what to fix.
 		m.checkOutput = msg.output
@@ -441,8 +455,10 @@ func (m *model) checkExercise() tea.Cmd {
 
 	m.isChecking = true
 	m.statusMessage = fmt.Sprintf("Verifying '%s'...", cur.Title)
+	ctx, cancel := context.WithCancel(context.Background())
+	m.stopCheck = cancel
 
-	return tea.Batch(m.runCheck(), m.spinner.Tick)
+	return tea.Batch(m.runCheck(ctx), m.spinner.Tick)
 }
 
 // loadPrompt shows the selected exercise's prompt.
@@ -503,10 +519,10 @@ func (m model) pageContent() (string, error) {
 // runCheck executes the exercise check script. It only runs the script: the
 // progress is updated in Update, so the model is never changed from this
 // goroutine.
-func (m model) runCheck() tea.Cmd {
+func (m model) runCheck(ctx context.Context) tea.Cmd {
 	cur := m.course.Exercises[m.cursor]
 	return func() tea.Msg {
-		res, err := course.Run(context.Background(), course.Dir(cur), io.Discard, nil)
+		res, err := course.Run(ctx, course.Dir(cur), io.Discard, nil)
 		if err != nil {
 			return checkResultMsg{success: false, id: cur.ID, output: err.Error()}
 		}
@@ -519,13 +535,6 @@ func (m model) runCheck() tea.Cmd {
 //	Helper Functions
 //
 // ──────────────────────────────────────────────────────────────
-
-// firstIncompleteIndex returns the index of the first incomplete exercise, or
-// the first exercise when all are done.
-func firstIncompleteIndex(c *course.Course) int {
-	i, _ := c.CurrentIndex()
-	return i
-}
 
 // calculatePaneHeight returns the content height shared by both panes. It is
 // never less than the exercise list (header + one line per exercise), so the

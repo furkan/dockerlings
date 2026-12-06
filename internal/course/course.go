@@ -107,12 +107,27 @@ func (c *Course) Check(ctx context.Context, ex exercises.Exercise, out io.Writer
 	}
 	res.Exercise = ex.ID
 	if res.Passed {
-		c.Progress.Add(ex.ID)
-		if err := c.Progress.Save(); err != nil {
+		if err := c.MarkDone(ex.ID); err != nil {
 			return res, fmt.Errorf("check passed, but saving progress failed: %w", err)
 		}
 	}
 	return res, nil
+}
+
+// MarkDone records the exercise as done. It reads the progress file again
+// first: another dockerlings process (the CLI, the TUI, the web UI) may have
+// saved since this one loaded it, and saving the stale copy would undo that.
+func (c *Course) MarkDone(id string) error {
+	prog, err := progress.Load()
+	if err != nil {
+		return err
+	}
+	c.Progress = prog
+	if prog.IsCompleted(id) {
+		return nil
+	}
+	prog.Add(id)
+	return prog.Save()
 }
 
 // FindRoot returns the nearest directory at or above dir that holds

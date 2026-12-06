@@ -1,3 +1,4 @@
 bin/
 .dockerlings/
 
+.check.lock

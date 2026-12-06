@@ -66,6 +66,11 @@ func Run(ctx context.Context, dir string, out io.Writer, onEvent func(Event)) (*
 	if err != nil {
 		return nil, err
 	}
+	unlock, err := lockChecks(filepath.Dir(absDir))
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 
 	events, err := os.CreateTemp("", "dockerlings-events-*.jsonl")
 	if err != nil {

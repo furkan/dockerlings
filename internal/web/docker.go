@@ -104,16 +104,20 @@ func readSnapshot(ctx context.Context) Snapshot {
 	wg.Wait()
 
 	snap := Snapshot{
-		// A container removed between ps and inspect makes inspect fail,
-		// but it still prints the others.
 		Containers: parseContainers(inspectOut),
 		Networks:   parseNetworks(netOut),
 		Volumes:    parseVolumes(volOut),
 	}
-	for _, e := range []error{inspectErr, netErr, volErr} {
-		if e != nil && len(snap.Containers) == 0 && len(snap.Networks) == 0 {
-			snap.Error = e.Error()
-		}
+	// Each list fails on its own. A container removed between ps and inspect
+	// makes inspect fail, but it still prints the others, so only an inspect
+	// that printed nothing is an error.
+	switch {
+	case inspectErr != nil && len(snap.Containers) == 0:
+		snap.Error = inspectErr.Error()
+	case netErr != nil:
+		snap.Error = netErr.Error()
+	case volErr != nil:
+		snap.Error = volErr.Error()
 	}
 	return snap
 }
@@ -260,6 +264,9 @@ func parseNetworks(data []byte) []Network {
 
 var anonymousVolume = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// randomName matches the names Docker makes up, like quirky_turing.
+var randomName = regexp.MustCompile(`^[a-z]+_[a-z]+[0-9]*$`)
+
 func parseVolumes(data []byte) []Volume {
 	out := []Volume{}
 	for _, l := range parseLines(data) {
@@ -292,10 +299,11 @@ func (s *Snapshot) markRelevant(exerciseID string, names map[string]bool) {
 	for i := range s.Containers {
 		c := &s.Containers[i]
 		c.Relevant = c.Project == exerciseID || names[c.Name] ||
-			// A container started without --name gets a random one; its
-			// image still gives it away. Not for another Compose project's
-			// containers, which only share an image like redis.
-			(c.Project == "" && names[imageRepo(c.Image)])
+			// A container started without --name gets a random name; its
+			// image still gives it away. Only for random names: a named
+			// container left from another exercise (my-nginx) is not this
+			// one's, nor is another Compose project's redis.
+			(c.Project == "" && randomName.MatchString(c.Name) && names[imageRepo(c.Image)])
 		if !c.Relevant {
 			continue
 		}

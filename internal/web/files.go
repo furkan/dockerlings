@@ -14,6 +14,7 @@ import (
 const (
 	maxFileSize  = 64 * 1024 // larger files are listed but not shown
 	maxFileCount = 40
+	maxWalk      = 2000 // entries looked at, so a huge tree can't slow every poll
 )
 
 // File is one file in an exercise directory, as the learner has it now.
@@ -33,10 +34,18 @@ var skippedDirs = map[string]bool{".git": true, "node_modules": true, "__pycache
 // learnerFiles lists the files in an exercise directory, except its own
 // prompt, hint and check script.
 func learnerFiles(dir string) []File {
-	files := []File{}
+	type entry struct {
+		path, rel string
+		d         fs.DirEntry
+	}
+	var entries []entry
+	seen := 0
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
+		}
+		if seen++; seen > maxWalk {
+			return filepath.SkipAll
 		}
 		if d.IsDir() {
 			if path != dir && skippedDirs[d.Name()] {
@@ -46,31 +55,50 @@ func learnerFiles(dir string) []File {
 		}
 		rel, _ := filepath.Rel(dir, path)
 		rel = filepath.ToSlash(rel)
-		if hiddenFiles[rel] || len(files) >= maxFileCount {
-			return nil
+		if !hiddenFiles[rel] {
+			entries = append(entries, entry{path, rel, d})
 		}
-		f := File{Path: rel, Lang: fenceLang(rel)}
-		info, err := d.Info()
-		switch {
-		case err != nil:
-			f.Note = "could not read this file"
-		case info.Size() > maxFileSize:
-			f.Note = "too large to show"
-		default:
-			data, err := os.ReadFile(path)
-			if err != nil {
-				f.Note = "could not read this file"
-			} else if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-				f.Note = "binary file"
-			} else {
-				f.Content = string(data)
-			}
-		}
-		files = append(files, f)
 		return nil
 	})
-	sort.SliceStable(files, func(i, j int) bool { return fileRank(files[i].Path) < fileRank(files[j].Path) })
+
+	// Docker files first, then the cut, so it never drops compose.yaml.
+	sort.SliceStable(entries, func(i, j int) bool { return fileRank(entries[i].rel) < fileRank(entries[j].rel) })
+	if len(entries) > maxFileCount {
+		entries = entries[:maxFileCount]
+	}
+	files := make([]File, 0, len(entries))
+	for _, e := range entries {
+		files = append(files, readFile(e.path, e.rel, e.d))
+	}
 	return files
+}
+
+// readFile reads one listed file, or says why it is not shown.
+func readFile(path, rel string, d fs.DirEntry) File {
+	f := File{Path: rel, Lang: fenceLang(rel)}
+	// Regular files only: a symlink can point past the size limit, and
+	// reading a named pipe blocks until something writes to it.
+	if !d.Type().IsRegular() {
+		f.Note = "not a regular file"
+		return f
+	}
+	info, err := d.Info()
+	switch {
+	case err != nil:
+		f.Note = "could not read this file"
+	case info.Size() > maxFileSize:
+		f.Note = "too large to show"
+	default:
+		data, err := os.ReadFile(path)
+		if err != nil {
+			f.Note = "could not read this file"
+		} else if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+			f.Note = "binary file"
+		} else {
+			f.Content = string(data)
+		}
+	}
+	return f
 }
 
 // fileRank puts the Docker files first: they are what the learner edits.
@@ -125,8 +153,8 @@ var (
 // networks, volumes and images: everything in check.sh (it uses the exact
 // names it verifies), code spans in the prompt and hint (prose words like
 // "app" would match unrelated containers), and the learner's Docker files
-// and scripts.
-func exerciseNames(dir string) map[string]bool {
+// and scripts (files, from learnerFiles).
+func exerciseNames(dir string, files []File) map[string]bool {
 	names := map[string]bool{}
 	add := func(text string) {
 		for _, w := range nameWord.FindAllString(text, -1) {
@@ -145,7 +173,7 @@ func exerciseNames(dir string) map[string]bool {
 			add(m[1])
 		}
 	}
-	for _, f := range learnerFiles(dir) {
+	for _, f := range files {
 		if isDockerFile(f.Path) || strings.HasSuffix(f.Path, ".sh") {
 			add(f.Content)
 		}

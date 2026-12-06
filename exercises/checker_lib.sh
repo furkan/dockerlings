@@ -20,7 +20,8 @@ NC='\033[0m' # No Color
 _json_string() {
   # Drop control characters JSON cannot hold raw (keep \t \n \r, escaped below).
   local s bs="\\" q='"'
-  s=$(printf '%s' "$1" | tr -d '\000-\010\013\014\016-\037')
+  # LC_ALL=C: BSD tr (macOS) rejects invalid UTF-8 in other locales.
+  s=$(printf '%s' "$1" | LC_ALL=C tr -d '\000-\010\013\014\016-\037')
   # Replacements are quoted: bash 5.2 treats an unquoted & or \ in them specially.
   s=${s//"$bs"/"$bs$bs"}
   s=${s//"$q"/"$bs$q"}
@@ -64,6 +65,18 @@ log_fail() {
 log_info() {
   echo -e "${YELLOW}--> $1${NC}"
   _emit_event info "$1"
+}
+
+# Usage: log_cleanup "Message"
+# The first line of every cleanup trap. A check can outlive the dockerlings
+# process that reads its output (the TUI quit, the terminal closed): every
+# write then goes to a closed pipe, and SIGPIPE would end bash before anything
+# is removed. So ignore SIGPIPE, and let the message fail quietly. It is not
+# an event either: cleanup runs after every check, so it is never the step
+# that failed.
+log_cleanup() {
+  trap '' PIPE
+  DOCKERLINGS_EVENTS='' log_info "$1" || true
 }
 
 # --- Prerequisite Checks ---
@@ -140,13 +153,13 @@ declare -a IMAGES_TO_CLEAN=("${IMAGES_TO_CLEAN[@]:-}")
 declare -a NETWORKS_TO_CLEAN=("${NETWORKS_TO_CLEAN[@]:-}")
 
 cleanup() {
-  # Not an event: it runs after every check, so it is never the step that failed.
-  DOCKERLINGS_EVENTS='' log_info "Cleaning up resources..."
+  log_cleanup "Cleaning up resources..."
   for container in "${CONTAINERS_TO_CLEAN[@]}"; do
-    docker stop "$container" >/dev/null 2>&1 || true
-    # -v removes the container's anonymous volumes (postgres declares one),
-    # which would otherwise pile up after every check. Named volumes stay.
-    docker rm -v "$container" >/dev/null 2>&1 || true
+    # -f kills at once: docker stop waits 10s for a process that ignores
+    # SIGTERM (busybox sleep does). -v removes the container's anonymous
+    # volumes (postgres declares one), which would otherwise pile up after
+    # every check; named volumes stay.
+    docker rm -fv "$container" >/dev/null 2>&1 || true
   done
   for image in "${IMAGES_TO_CLEAN[@]}"; do
     docker rmi "$image" >/dev/null 2>&1 || true
