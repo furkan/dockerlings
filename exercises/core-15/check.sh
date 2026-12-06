@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 source ../checker_lib.sh
 
@@ -38,8 +38,8 @@ log_info "Comparing image sizes..."
 USER_SIZE=$(docker inspect --format='{{.Size}}' "$USER_IMAGE_NAME")
 NAIVE_SIZE=$(docker inspect --format='{{.Size}}' "$NAIVE_IMAGE_NAME")
 
-USER_SIZE_MB=$(echo "scale=2; $USER_SIZE / 1024 / 1024" | bc)
-NAIVE_SIZE_MB=$(echo "scale=2; $NAIVE_SIZE / 1024 / 1024" | bc)
+USER_SIZE_MB=$((USER_SIZE / 1048576))
+NAIVE_SIZE_MB=$((NAIVE_SIZE / 1048576))
 
 log_info "Your image size: ${USER_SIZE_MB}MB. Naive image size: ${NAIVE_SIZE_MB}MB."
 

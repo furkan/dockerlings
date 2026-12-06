@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
 GREEN=$(tput setaf 2 2>/dev/null || true)
@@ -17,28 +17,22 @@ while IFS= read -r check_script; do
 
   cd "$dir"
 
-  # Resolve the real path of the checker library relative to the current exercise
-  if [[ -f "$CHECKER_LIB" ]]; then
-    lib_path="$CHECKER_LIB"
-  elif [[ -f "../../checker_lib.sh" ]]; then
-    lib_path="../../checker_lib.sh"
-  elif [[ -f "../checklib_sh" ]]; then
-    lib_path="../checklib_sh"
-  else
+  if [[ ! -f "$CHECKER_LIB" ]]; then
     echo -e "${RED}Library not found for $dir${RESET}"
     cd - >/dev/null
-    ((failed++))
+    failed=$((failed + 1))
     continue
   fi
 
-  if shellcheck -x "$lib_path" "check.sh"; then
+  # ((x++)) returns 1 when x was 0, which would stop the script under set -e.
+  if shellcheck -x "$CHECKER_LIB" "check.sh"; then
     echo -e "${GREEN}$dir is clean!${RESET}"
   else
     echo -e "${RED}Issues found in $dir/check.sh${RESET}"
-    ((failed++))
+    failed=$((failed + 1))
   fi
 
-  ((checked++))
+  checked=$((checked + 1))
 
   cd - >/dev/null
 done < <(find . -type f -name "check.sh" | sort)

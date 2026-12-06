@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -e # Exit immediately if a command exits with a non-zero status.
 
 # This script should launch two containers on the 'c10-network'.

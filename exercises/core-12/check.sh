@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 source ../checker_lib.sh
 
@@ -17,11 +17,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+require_compose
 require_file "$COMPOSE_FILE"
 
 log_info "Running 'docker compose up -d'..."
 if ! docker compose up -d; then
-  log_fail "'docker compose up -d' command failed." "Check the syntax of your '$COMPOSE_FILE'. Is the YAML valid?"
+  log_fail "'docker compose up -d' command failed." "Read Docker's error above. Either '$COMPOSE_FILE' has a mistake, or port $HOST_PORT is already used by another program (e.g. a local Redis)."
 fi
 
 assert_container_running "$CONTAINER_NAME"
@@ -33,7 +34,7 @@ fi
 log_success "Port mapping is correct."
 
 log_info "Checking Redis responsiveness..."
-if docker run --rm --network "$NETWORK_NAME" redis:alpine redis-cli -h "$SERVICE_NAME" PING | grep -q "PONG"; then
+if docker run --rm --network "$NETWORK_NAME" redis:alpine redis-cli -h "$SERVICE_NAME" PING | grep "PONG" >/dev/null; then
   log_success "The Redis service is running and responsive. Docker Compose setup is correct."
 else
   log_fail "Could not get a 'PONG' response from the Redis container." "Is the Redis container running correctly? Check its logs with 'docker compose logs'."

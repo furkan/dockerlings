@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 source ../checker_lib.sh
 
@@ -15,8 +15,8 @@ CONTAINERS_TO_CLEAN+=("$CHECKER_CONTAINER_NAME")
 wait_for_postgres() {
   local container_name=$1
   log_info "Waiting for database in '$container_name' to be ready..."
-  for i in {1..20}; do
-    if docker logs "$container_name" 2>&1 | grep -q "database system is ready to accept connections"; then
+  for _ in {1..20}; do
+    if docker logs "$container_name" 2>&1 | grep "database system is ready to accept connections" >/dev/null; then
       log_info "Database is ready."
       sleep 2 # A small delay to prevent race conditions
       return 0

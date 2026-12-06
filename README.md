@@ -44,6 +44,9 @@ go build -o bin/dockerlings$(go env GOEXE) ./cmd/dockerlings
 
 Use ↑↓ to navigate • c to check your solution • h for hints • q to quit
 
+> **Windows:** run these commands in **Git Bash** or **WSL**. The checks are bash scripts.
+> From PowerShell or cmd, `bash` may start WSL, which cannot read Windows paths.
+
 ## Test a solution manually (optional)
 
 ```bash

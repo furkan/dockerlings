@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 source ../checker_lib.sh
 
@@ -7,7 +7,6 @@ HOST_PORT=8009
 HOST_APP_DIR_ABSOLUTE="$(pwd)/app"
 CONTAINER_APP_DIR="/usr/share/nginx/html"
 TEST_FILE_PATH="$HOST_APP_DIR_ABSOLUTE/index.html"
-ORIGINAL_CONTENT=$(cat "$TEST_FILE_PATH")
 BACKUP_FILE="$TEST_FILE_PATH.bak"
 cp "$TEST_FILE_PATH" "$BACKUP_FILE"
 MODIFIED_CONTENT="<h1>Version 2 - Modified by Checker</h1>"
@@ -35,7 +34,7 @@ echo "$MODIFIED_CONTENT" >"$TEST_FILE_PATH"
 sleep 1
 
 log_info "Checking for live update via bind mount..."
-if curl -s --fail http://localhost:$HOST_PORT | grep -q "<h1>Version 2 - Modified by Checker</h1>"; then
+if curl -s --fail http://localhost:$HOST_PORT | grep "<h1>Version 2 - Modified by Checker</h1>" >/dev/null; then
   log_success "The container served the updated content immediately. Bind mount is working!"
 else
   log_fail "The change to 'app/index.html' was not reflected by the container." "Did you correctly map the local './app' directory to '/usr/share/nginx/html' in the container?"

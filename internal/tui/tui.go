@@ -3,20 +3,19 @@ package tui
 
 import (
 	"fmt"
-	"log"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/furkan/dockerlings/internal/exercises"
 	"github.com/furkan/dockerlings/internal/progress"
-	"github.com/furkan/dockerlings/internal/util"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // ──────────────────────────────────────────────────────────────
@@ -35,10 +34,14 @@ const (
 	footerHeight       = 3
 	footerRightPadding = 3
 	borderOverhead     = 6  // Total padding and borders for both panes
+	paneHPadding       = 4  // basePaneStyle padding: 2 left + 2 right
+	paneVPadding       = 2  // basePaneStyle padding: 1 top + 1 bottom
 	minContentWidth    = 20 // Minimum width for content pane
 	symbolCompleted    = "✓"
 	symbolLocked       = "x"
 	symbolSelected     = ">"
+	itemPrefixWidth    = 3 // widest list prefix: 1 padding + symbol + space
+	readyMessage       = "Ready. Press (c) to check or (h) for a hint."
 )
 
 // ──────────────────────────────────────────────────────────────
@@ -91,15 +94,27 @@ var (
 	appStyles        = initStyles()
 )
 
+// mdStyle is picked once, before the TUI owns the terminal: asking the
+// terminal for its background later would race with key input.
+var mdStyle = "dark"
+
 func init() {
-	var err error
-	markdownRenderer, err = glamour.NewTermRenderer(
-		glamour.WithAutoStyle(),
-		glamour.WithWordWrap(markdownWordWrap),
+	if !lipgloss.HasDarkBackground() {
+		mdStyle = "light"
+	}
+	setMarkdownWidth(markdownWordWrap)
+}
+
+// setMarkdownWidth makes the renderer wrap at the content pane's real width.
+func setMarkdownWidth(width int) {
+	r, err := glamour.NewTermRenderer(
+		glamour.WithStandardStyle(mdStyle),
+		glamour.WithWordWrap(width),
 	)
 	if err != nil {
 		panic(fmt.Sprintf("Failed to initialize markdown renderer: %v", err))
 	}
+	markdownRenderer = r
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -107,9 +122,19 @@ func init() {
 //	Messages
 //
 // ──────────────────────────────────────────────────────────────
+// page is what the content pane is showing.
+type page int
+
+const (
+	pagePrompt page = iota
+	pageHint
+	pageOutput // output of a failed check
+)
+
 type checkResultMsg struct {
 	success bool
 	id      string
+	output  string
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -125,7 +150,8 @@ type model struct {
 	cursor        int
 	statusMessage string
 	isChecking    bool
-	inHint        bool
+	page          page
+	checkOutput   string // shown when page == pageOutput
 	termWidth     int
 	termHeight    int
 }
@@ -173,7 +199,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		if cmd := m.handleKeyPress(msg); cmd != nil {
+		// Keys the app uses must not also reach the viewport, where
+		// up/down/j/k would scroll the page that was just loaded.
+		if handled, cmd := m.handleKeyPress(msg); handled {
 			return m, cmd
 		}
 
@@ -194,47 +222,54 @@ func (m *model) handleWindowResize(msg tea.WindowSizeMsg) {
 	paneHeight := m.calculatePaneHeight()
 	listPaneWidth := m.calculateListPaneWidth()
 
-	// Account for all borders and padding
-	availableWidth := max(m.termWidth-borderOverhead, minTermWidth)
+	// Account for all borders and padding. No floor here: flooring at
+	// minTermWidth made an 80-column screen 85 columns wide.
+	availableWidth := m.termWidth - borderOverhead
 
-	viewportWidth := max(availableWidth-listPaneWidth, minContentWidth)
-	m.viewport.Width = viewportWidth
+	// The viewport lives inside the pane's padding, so it is 4 narrower.
+	rightPaneWidth := max(availableWidth-listPaneWidth, minContentWidth)
+	m.viewport.Width = rightPaneWidth - paneHPadding
 	m.viewport.Height = paneHeight
+
+	// Re-render whatever is showing at the new width, keeping the status line.
+	setMarkdownWidth(m.viewport.Width)
+	m.renderPage()
 }
 
-// handleKeyPress processes keyboard input
-func (m *model) handleKeyPress(msg tea.KeyMsg) tea.Cmd {
+// handleKeyPress processes keyboard input. It reports whether it used the
+// key; unused keys (page up/down, space, ...) go on to scroll the viewport.
+func (m *model) handleKeyPress(msg tea.KeyMsg) (bool, tea.Cmd) {
 	key := msg.String()
 
 	// Global controls
 	if key == "ctrl+c" || key == "q" {
-		return tea.Quit
+		return true, tea.Quit
 	}
 
 	// Ignore input while checking
 	if m.isChecking {
-		return nil
+		return true, nil
 	}
 
-	// Exit hint view
-	if m.inHint {
+	// Any key leaves the hint or check-output view
+	if m.page != pagePrompt {
 		m.loadPrompt()
-		return nil
+		return true, nil
 	}
 
-	// Handle navigation and actions
 	switch key {
 	case "up", "k":
-		return m.moveCursorUp()
+		m.moveCursorUp()
 	case "down", "j":
-		return m.moveCursorDown()
+		m.moveCursorDown()
 	case "h":
 		m.loadHint()
 	case "c":
-		return m.checkExercise()
+		return true, m.checkExercise()
+	default:
+		return false, nil
 	}
-
-	return nil
+	return true, nil
 }
 
 // handleCheckResult processes the result of an exercise check
@@ -245,7 +280,10 @@ func (m *model) handleCheckResult(msg checkResultMsg) {
 		m.progress.Add(msg.id)
 		_ = m.progress.Save()
 	} else {
-		m.statusMessage = appStyles.errorStyle.Render("Incorrect. Try again.")
+		// Show the checker's own explanation so the learner knows what to fix.
+		m.checkOutput = msg.output
+		m.showPage(pageOutput)
+		m.statusMessage = appStyles.errorStyle.Render("Incorrect. Press any key to return to prompt.")
 	}
 }
 
@@ -278,10 +316,7 @@ func (m model) View() string {
 	paneHeight := m.calculatePaneHeight()
 	listPaneWidth := m.calculateListPaneWidth()
 
-	// Calculate available width accounting for all borders and padding
-	availableWidth := max(m.termWidth-borderOverhead, minTermWidth)
-
-	rightPaneWidth := max(availableWidth-listPaneWidth, minContentWidth)
+	rightPaneWidth := m.viewport.Width + paneHPadding
 
 	leftPane := m.renderLeftPane(paneHeight, listPaneWidth)
 	rightPane := m.renderRightPane(paneHeight, rightPaneWidth)
@@ -295,13 +330,15 @@ func (m model) View() string {
 
 // renderLeftPane creates the exercise list pane
 func (m model) renderLeftPane(height, width int) string {
+	// One line per exercise: wrapped titles would push the list past the pane.
+	titleWidth := width - paneHPadding - itemPrefixWidth
 	content := lipgloss.JoinVertical(lipgloss.Left,
 		appStyles.listHeaderStyle.Render("Exercises"),
-		m.renderExerciseList(),
+		m.renderExerciseList(titleWidth),
 	)
 
 	return appStyles.basePaneStyle.
-		Height(height).
+		Height(height + paneVPadding). // lipgloss Height includes padding
 		Width(width).
 		Render(content)
 }
@@ -309,7 +346,7 @@ func (m model) renderLeftPane(height, width int) string {
 // renderRightPane creates the content pane
 func (m model) renderRightPane(height, width int) string {
 	return appStyles.basePaneStyle.
-		Height(height).
+		Height(height + paneVPadding). // lipgloss Height includes padding
 		Width(width).
 		Render(m.viewport.View())
 }
@@ -336,33 +373,34 @@ func (m model) renderFooter(totalWidth int) string {
 }
 
 // renderExerciseList builds the exercise list view
-func (m model) renderExerciseList() string {
+func (m model) renderExerciseList(titleWidth int) string {
 	var builder strings.Builder
 
 	for i, ex := range m.exercises {
-		item := m.formatExerciseItem(i, ex)
-		builder.WriteString(item)
-		builder.WriteString("\n")
+		if i > 0 {
+			builder.WriteString("\n") // no trailing newline: it adds a blank row
+		}
+		builder.WriteString(m.formatExerciseItem(i, ex, ansi.Truncate(ex.Title, titleWidth, "…")))
 	}
 
 	return builder.String()
 }
 
 // formatExerciseItem formats a single exercise list item
-func (m model) formatExerciseItem(index int, ex exercises.Exercise) string {
+func (m model) formatExerciseItem(index int, ex exercises.Exercise, title string) string {
 	if index == m.cursor {
-		return appStyles.selectedStyle.Render(symbolSelected + " " + ex.Title)
+		return appStyles.selectedStyle.Render(symbolSelected + " " + title)
 	}
 
 	if m.progress.IsCompleted(ex.ID) {
-		return appStyles.completedStyle.Render(symbolCompleted + " " + ex.Title)
+		return appStyles.completedStyle.Render(symbolCompleted + " " + title)
 	}
 
 	if ex.DependsOn != "" && !m.progress.IsCompleted(ex.DependsOn) {
-		return appStyles.lockedStyle.Render(symbolLocked + " " + ex.Title)
+		return appStyles.lockedStyle.Render(symbolLocked + " " + title)
 	}
 
-	return appStyles.listItemStyle.Render(ex.Title)
+	return appStyles.listItemStyle.Render(title)
 }
 
 // getStatusText returns the current status message with spinner if checking
@@ -380,21 +418,19 @@ func (m model) getStatusText() string {
 // ──────────────────────────────────────────────────────────────
 
 // moveCursorUp moves the cursor up in the exercise list
-func (m *model) moveCursorUp() tea.Cmd {
+func (m *model) moveCursorUp() {
 	if m.cursor > 0 {
 		m.cursor--
 		m.loadPrompt()
 	}
-	return nil
 }
 
 // moveCursorDown moves the cursor down in the exercise list
-func (m *model) moveCursorDown() tea.Cmd {
+func (m *model) moveCursorDown() {
 	if m.cursor < len(m.exercises)-1 {
 		m.cursor++
 		m.loadPrompt()
 	}
-	return nil
 }
 
 // checkExercise initiates the check process for the current exercise
@@ -412,48 +448,59 @@ func (m *model) checkExercise() tea.Cmd {
 	return tea.Batch(m.runCheck(), m.spinner.Tick)
 }
 
-// loadPrompt loads the exercise prompt into the viewport
+// loadPrompt shows the selected exercise's prompt.
 func (m *model) loadPrompt() {
-	m.inHint = false
-	id := m.exercises[m.cursor].ID
-
-	content, err := exercises.LoadFileContent(id, "prompt.md")
-	if err != nil {
-		m.setViewportError("Error loading prompt: %v", err)
-		return
-	}
-
-	renderedContent, err := markdownRenderer.Render(content)
-	if err != nil {
-		m.setViewportError("Error rendering markdown: %v", err)
-		return
-	}
-
-	m.viewport.SetContent(renderedContent)
-	m.viewport.GotoTop()
-	m.statusMessage = "Ready. Press (c) to check or (h) for a hint."
+	m.showPage(pagePrompt)
+	m.statusMessage = readyMessage
 }
 
-// loadHint loads the exercise hint into the viewport
+// loadHint shows the selected exercise's hint.
 func (m *model) loadHint() {
-	id := m.exercises[m.cursor].ID
-
-	content, err := exercises.LoadFileContent(id, "hint.md")
-	if err != nil {
-		m.setViewportError("Error loading hint: %v", err)
-		return
-	}
-
-	renderedContent, err := markdownRenderer.Render("HINT\n\n" + content)
-	if err != nil {
-		m.setViewportError("Error rendering markdown: %v", err)
-		return
-	}
-
-	m.viewport.SetContent(renderedContent)
-	m.viewport.GotoTop()
-	m.inHint = true
+	m.showPage(pageHint)
 	m.statusMessage = "Press any key to return to prompt."
+}
+
+// showPage switches the content pane and scrolls to where reading starts.
+func (m *model) showPage(p page) {
+	m.page = p
+	m.renderPage()
+	if p == pageOutput {
+		m.viewport.GotoBottom() // the failure reason is at the end
+	} else {
+		m.viewport.GotoTop()
+	}
+}
+
+// renderPage renders the current page at the viewport's width. It leaves the
+// scroll position and status line alone, so it is safe to call on resize.
+func (m *model) renderPage() {
+	content, err := m.pageContent()
+	if err != nil {
+		content = appStyles.errorStyle.Render(err.Error())
+	}
+	m.viewport.SetContent(content)
+}
+
+// pageContent returns the current page, wrapped to the viewport width.
+func (m model) pageContent() (string, error) {
+	if m.page == pageOutput {
+		return lipgloss.NewStyle().Width(m.viewport.Width).Render(m.checkOutput), nil
+	}
+
+	file, heading := "prompt.md", ""
+	if m.page == pageHint {
+		file, heading = "hint.md", "HINT\n\n"
+	}
+
+	text, err := exercises.LoadFileContent(m.exercises[m.cursor].ID, file)
+	if err != nil {
+		return "", fmt.Errorf("error loading %s: %w", file, err)
+	}
+	rendered, err := markdownRenderer.Render(heading + text)
+	if err != nil {
+		return "", fmt.Errorf("error rendering markdown: %w", err)
+	}
+	return rendered, nil
 }
 
 // runCheck executes the exercise check script
@@ -461,20 +508,24 @@ func (m model) runCheck() tea.Cmd {
 	return func() tea.Msg {
 		cur := m.exercises[m.cursor]
 
-		root, err := util.GetProjectRoot()
+		// Same base as prompts and progress: the current working directory.
+		exerciseDir, err := filepath.Abs(filepath.Join("exercises", cur.ID))
 		if err != nil {
-			log.Printf("Error finding project root: %v", err)
-			return checkResultMsg{success: false, id: cur.ID}
+			return checkResultMsg{success: false, id: cur.ID, output: err.Error()}
 		}
-
-		exerciseDir := filepath.Join(root, "exercises", cur.ID)
 		script := filepath.Join(exerciseDir, "check.sh")
 
-		cmd := exec.Command("/bin/bash", script)
-		cmd.Dir = exerciseDir // ← THIS IS THE FIX
+		// "bash" is looked up on PATH: /bin/bash does not exist on Windows
+		// (Git Bash) or NixOS.
+		cmd := exec.Command("bash", script)
+		cmd.Dir = exerciseDir
 
-		err = cmd.Run()
-		return checkResultMsg{success: err == nil, id: cur.ID}
+		out, err := cmd.CombinedOutput()
+		output := string(out)
+		if err != nil && output == "" {
+			output = err.Error()
+		}
+		return checkResultMsg{success: err == nil, id: cur.ID, output: output}
 	}
 }
 
@@ -494,13 +545,12 @@ func findFirstIncompleteExercise(exs []exercises.Exercise, prog *progress.Progre
 	return 0
 }
 
-// calculatePaneHeight returns the appropriate pane height based on terminal size
+// calculatePaneHeight returns the content height shared by both panes. It is
+// never less than the exercise list (header + one line per exercise), so the
+// two panes always end on the same row.
 func (m model) calculatePaneHeight() int {
 	height := m.termHeight - footerHeight - borderOverhead
-	if height < minPaneHeight {
-		return minPaneHeight
-	}
-	return height
+	return max(height, minPaneHeight, len(m.exercises)+1)
 }
 
 // calculateListPaneWidth returns the appropriate list pane width
@@ -515,9 +565,4 @@ func (m model) calculateListPaneWidth() int {
 		return maxListWidth
 	}
 	return width
-}
-
-// setViewportError sets an error message in the viewport
-func (m *model) setViewportError(format string, err error) {
-	m.viewport.SetContent(appStyles.errorStyle.Render(fmt.Sprintf(format, err)))
 }

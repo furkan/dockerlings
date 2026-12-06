@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 source ../checker_lib.sh
 
@@ -24,13 +24,13 @@ fi
 log_success "LABEL found."
 
 log_info "Checking for 'PORT' ENV variable..."
-if ! docker inspect --format='{{.Config.Env}}' "$IMAGE_NAME" | grep -q "PORT=$EXPECTED_PORT"; then
+if ! docker inspect --format='{{.Config.Env}}' "$IMAGE_NAME" | grep "PORT=$EXPECTED_PORT" >/dev/null; then
   log_fail "The ENV variable 'PORT' is not set to '$EXPECTED_PORT'." "Did you add 'ENV PORT=$EXPECTED_PORT' to your Dockerfile?"
 fi
 log_success "ENV variable is correct."
 
 log_info "Checking for 'EXPOSE $EXPECTED_PORT'..."
-if ! docker inspect --format='{{json .Config.ExposedPorts}}' "$IMAGE_NAME" | grep -Fq "\"$EXPECTED_PORT/tcp\""; then
+if ! docker inspect --format='{{json .Config.ExposedPorts}}' "$IMAGE_NAME" | grep -F "\"$EXPECTED_PORT/tcp\"" >/dev/null; then
   log_fail "Port $EXPECTED_PORT is not exposed in the image metadata." "Did you add 'EXPOSE $EXPECTED_PORT' to your Dockerfile?"
 fi
 log_success "EXPOSE instruction found."

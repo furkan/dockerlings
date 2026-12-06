@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 source ../checker_lib.sh
 
@@ -6,11 +6,11 @@ NETWORK_NAME="c10-network"
 DB_CONTAINER_NAME="c10-db"
 APP_CONTAINER_NAME="c10-app"
 
+# Leave the network alone: the learner created it and needs it for a retry.
 CONTAINERS_TO_CLEAN+=("$APP_CONTAINER_NAME" "$DB_CONTAINER_NAME")
-NETWORKS_TO_CLEAN+=("$NETWORK_NAME")
 
 log_info "Checking if network '$NETWORK_NAME' exists..."
-if ! docker network ls --filter "name=^$NETWORK_NAME$" | grep -q "$NETWORK_NAME"; then
+if ! docker network ls --filter "name=^$NETWORK_NAME$" | grep "$NETWORK_NAME" >/dev/null; then
   log_fail "Network '$NETWORK_NAME' not found." "Did you create the network first with 'docker network create $NETWORK_NAME'?"
 fi
 log_success "Network found."
@@ -19,6 +19,8 @@ require_file "run-containers.sh"
 
 log_info "Executing your 'run-containers.sh' script..."
 chmod +x run-containers.sh
+# Remove containers left over from the learner testing their own script.
+docker rm -f "$APP_CONTAINER_NAME" "$DB_CONTAINER_NAME" >/dev/null 2>&1 || true
 ./run-containers.sh
 sleep 5
 

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # --- Colorized Logging & Error Handling ---
 # Provides standardized, colored output for script execution.
@@ -37,6 +37,15 @@ require_file() {
   fi
 }
 
+# Usage: require_compose
+# Some Linux installs ship Docker without the Compose v2 plugin. Say so,
+# instead of letting `docker compose up` fail and blaming the YAML.
+require_compose() {
+  if ! docker compose version >/dev/null 2>&1; then
+    log_fail "Docker Compose v2 is not installed ('docker compose' does not work)." "Install the 'docker-compose-plugin' package, or Docker Desktop, then try again."
+  fi
+}
+
 # --- Docker Interaction Functions ---
 
 # Usage: build_image "image_name"
@@ -51,7 +60,7 @@ build_image() {
 # Usage: assert_container_running "container_name"
 assert_container_running() {
   log_info "Checking for running container '$1'..."
-  if ! docker ps --filter "name=^$1$" --filter "status=running" | grep -q "$1"; then
+  if ! docker ps --filter "name=^$1$" --filter "status=running" | grep "$1" >/dev/null; then
     log_fail "Container '$1' is not running." "Did you use the correct '--name' flag in your 'docker run' or 'container_name' in your compose file?"
   fi
   log_info "Container '$1' is running."
@@ -67,12 +76,12 @@ check_web_endpoint() {
   log_info "Waiting for application..."
   sleep 3 # A simple static wait
 
-  if [ -n "$container_for_logs" ] && ! docker ps --filter "name=^$container_for_logs$" --filter "status=running" | grep -q "$container_for_logs"; then
+  if [ -n "$container_for_logs" ] && ! docker ps --filter "name=^$container_for_logs$" --filter "status=running" | grep "$container_for_logs" >/dev/null; then
     docker logs "$container_for_logs"
     log_fail "Container '$container_for_logs' exited prematurely." "Check for runtime errors, e.g., missing dependencies in minimal base image."
   fi
   log_info "Checking response from $url..."
-  if curl -s --fail "$url" | grep -q "$expected_text"; then
+  if curl -s --fail "$url" | grep "$expected_text" >/dev/null; then
     log_success "Application responded correctly."
   else
     if [ -n "$container_for_logs" ]; then
@@ -85,11 +94,12 @@ check_web_endpoint() {
 
 # --- Generic Cleanup ---
 # Scripts can add resource names to these arrays for automatic cleanup on exit.
+# Each starts with one empty entry on purpose: macOS ships bash 3.2, where
+# expanding an empty array under `set -u` is an "unbound variable" error.
 
 declare -a CONTAINERS_TO_CLEAN=("${CONTAINERS_TO_CLEAN[@]:-}")
 declare -a IMAGES_TO_CLEAN=("${IMAGES_TO_CLEAN[@]:-}")
 declare -a NETWORKS_TO_CLEAN=("${NETWORKS_TO_CLEAN[@]:-}")
-declare -a COMPOSE_PROJECTS_TO_CLEAN=("${COMPOSE_PROJECTS_TO_CLEAN[@]:-}")
 
 cleanup() {
   log_info "Cleaning up resources..."
@@ -102,11 +112,6 @@ cleanup() {
   done
   for network in "${NETWORKS_TO_CLEAN[@]}"; do
     docker network rm "$network" >/dev/null 2>&1 || true
-  done
-  for project_dir in "${COMPOSE_PROJECTS_TO_CLEAN[@]}"; do
-    if [ -f "$project_dir/docker-compose.yml" ]; then
-      (cd "$project_dir" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true
-    fi
   done
 }
 trap cleanup EXIT
