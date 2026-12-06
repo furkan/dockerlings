@@ -115,6 +115,11 @@ Normal coding-assistant rules apply here; the tutor rules above don't.
     `internal/web/static/`, embedded in the binary, with no build step and no
     CDN. The server answers only on localhost and needs an `X-Dockerlings: 1`
     header on POSTs. Keep both rules: it runs Docker and reads local files.
+    The design follows Hallmark's Ink theme for app screens (the stamp at the
+    top of `style.css` records it): colours only through the tokens, labels in
+    sentence case, hairline rules rather than cards, teal only for "running",
+    and nothing animated except state. Lint changes with Hallmark's
+    `sloplint.mjs internal/web/static --scope app` and keep it at 0 FAIL.
   - `cmd/dockerlings`: the CLI commands.
 - Check scripts start with `set -euo pipefail` and `source ../checker_lib.sh`,
   and report through `log_info`, `log_success` and `log_fail "message" "hint"`.

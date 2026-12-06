@@ -4,112 +4,97 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Dockerlings</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='16' width='12' height='12' rx='2' fill='%235b5bd6'/%3E%3Crect x='17' y='16' width='12' height='12' rx='2' fill='%235b5bd6'/%3E%3Crect x='10' y='3' width='12' height='12' rx='2' fill='%2386c5a4'/%3E%3C/svg%3E">
+  <meta name="description" content="Learn Docker by doing: the exercise, its check, and the containers on your machine, in one quiet page.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='16' width='12' height='12' rx='2'/%3E%3Crect x='17' y='16' width='12' height='12' rx='2'/%3E%3Crect x='10' y='3' width='12' height='12' rx='2' fill='%23137a7a'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="#">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="16" width="12" height="12" rx="2" class="b1"/><rect x="17" y="16" width="12" height="12" rx="2" class="b1"/><rect x="10" y="3" width="12" height="12" rx="2" class="b2"/></svg>
-      <span>dockerlings</span>
-    </a>
-    <div class="progress" id="progress" hidden>
-      <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
-      <span id="progress-text"></span>
+  <header class="top" id="top">
+    <div class="bar">
+      <a class="wordmark" href="#" aria-label="Dockerlings, back to your current exercise">Dockerlings</a>
+
+      <div class="switcher">
+        <button class="switch" id="switch" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="picker" title="Switch exercise (/)">
+          <span class="n" id="switch-n"></span>
+          <span class="switch-title" id="switch-title">Loading exercises</span>
+          <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 3h8L5 8z"/></svg>
+        </button>
+        <div class="picker" id="picker" role="dialog" aria-label="Exercises" hidden>
+          <input class="picker-filter" id="picker-filter" type="search" name="filter" autocomplete="off" placeholder="Filter by name or number" aria-label="Filter exercises" aria-controls="picker-list">
+          <ol class="picker-list" id="picker-list" role="listbox" aria-label="Exercises"></ol>
+        </div>
+      </div>
+
+      <span class="progress" id="progress"></span>
+
+      <div class="actions">
+        <button class="btn btn--text" id="btn-assistant" type="button" title="Copy a message for Claude Code, Codex or any chat assistant">Ask my assistant</button>
+        <button class="btn btn--primary" id="btn-check" type="button">Check <kbd>c</kbd></button>
+      </div>
     </div>
-    <div class="docker-status" id="docker-status" title="Docker">
-      <span class="dot"></span><span class="label">Docker</span>
+
+    <div class="status" id="status">
+      <span class="status-lead" id="status-lead"></span>
+      <p class="status-msg" id="status-msg" role="status" aria-live="polite"></p>
+      <button class="btn btn--text" id="status-details" type="button" aria-expanded="false" aria-controls="details" hidden>Details</button>
+      <button class="btn" id="status-go" type="button" hidden></button>
     </div>
   </header>
 
+  <section class="details" id="details" aria-label="Check details" hidden>
+    <ol class="steps" id="steps"></ol>
+    <div class="details-actions" id="details-actions" hidden>
+      <button class="btn" id="btn-show-hint" type="button">Show the exercise hint</button>
+      <button class="btn btn--text" id="btn-assistant-2" type="button">Ask my assistant</button>
+    </div>
+    <details class="output">
+      <summary>Check output</summary>
+      <pre id="output"></pre>
+    </details>
+  </section>
+
   <div class="layout">
-    <nav class="sidebar" aria-label="Exercises">
-      <div class="sidebar-head">Exercises</div>
-      <ol class="exercise-list" id="exercise-list"></ol>
-      <div class="sidebar-foot">Prefer the terminal? <code>dockerlings watch</code></div>
-    </nav>
-
-    <main class="main" id="main">
-      <section class="exercise-head" id="exercise-head">
-        <div class="eyebrow" id="ex-eyebrow"></div>
-        <div class="title-row">
-          <h1 id="ex-title">Loading…</h1>
-          <span class="pill" id="ex-state"></span>
-        </div>
-        <div class="head-row">
-          <button class="workdir" id="ex-dir" type="button" title="Copy the cd command">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5a1 1 0 0 1 1-1h3.6l1.5 1.5h5.9a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></svg>
-            <code id="ex-dir-text"></code>
-          </button>
-          <div class="actions">
-            <button class="btn" id="btn-assistant" type="button" title="Copy a message for Claude Code, Codex or any chat assistant">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>
-              Ask my assistant
-            </button>
-            <button class="btn btn-primary" id="btn-check" type="button">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>
-              Check <kbd>c</kbd>
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section class="check" id="check" hidden aria-live="polite">
-        <div class="check-head">
-          <span class="check-icon" id="check-icon"></span>
-          <div>
-            <div class="check-title" id="check-title"></div>
-            <div class="check-sub" id="check-sub"></div>
-          </div>
-          <button class="icon-btn" id="check-close" type="button" title="Close" aria-label="Close">×</button>
-        </div>
-        <ol class="steps" id="steps"></ol>
-        <div class="failure" id="failure" hidden>
-          <div class="failure-msg" id="failure-msg"></div>
-          <div class="failure-hint" id="failure-hint"></div>
-          <div class="failure-actions">
-            <button class="btn btn-small" id="btn-show-hint" type="button">Show the exercise hint</button>
-            <button class="btn btn-small" id="btn-assistant-2" type="button">Ask my assistant</button>
-          </div>
-        </div>
-        <button class="btn btn-primary next" id="btn-next" type="button" hidden></button>
-        <details class="output" id="output-wrap">
-          <summary>Check output</summary>
-          <pre id="output"></pre>
-        </details>
-      </section>
-
-      <div class="tabs" role="tablist">
-        <button role="tab" class="tab" data-tab="prompt" aria-selected="true">Instructions</button>
-        <button role="tab" class="tab" data-tab="files" aria-selected="false">Your files</button>
-        <button role="tab" class="tab" data-tab="hint" aria-selected="false">Hint <kbd>h</kbd></button>
+    <main class="doc" id="doc">
+      <button class="dir" id="dir" type="button" title="Copy the cd command"><code id="dir-text"></code></button>
+      <h1 id="title"></h1>
+      <div class="tabs" role="tablist" aria-label="Exercise">
+        <button class="tab" role="tab" type="button" id="tab-prompt" data-tab="prompt" aria-controls="panel-prompt" aria-selected="true">Instructions</button>
+        <button class="tab" role="tab" type="button" id="tab-files" data-tab="files" aria-controls="panel-files" aria-selected="false">Your files</button>
+        <button class="tab" role="tab" type="button" id="tab-hint" data-tab="hint" aria-controls="panel-hint" aria-selected="false">Hint <kbd>h</kbd></button>
       </div>
-      <article class="panel prose" id="panel-prompt" role="tabpanel"></article>
-      <article class="panel" id="panel-files" role="tabpanel" hidden></article>
-      <article class="panel prose" id="panel-hint" role="tabpanel" hidden></article>
+      <div class="panel prose" id="panel-prompt" role="tabpanel" aria-labelledby="tab-prompt"></div>
+      <div class="panel" id="panel-files" role="tabpanel" aria-labelledby="tab-files" hidden></div>
+      <div class="panel prose" id="panel-hint" role="tabpanel" aria-labelledby="tab-hint" hidden></div>
+      <noscript><p>Dockerlings needs JavaScript to talk to the server on your machine.</p></noscript>
     </main>
 
-    <aside class="live" aria-label="Your Docker, live">
-      <div class="live-head">
-        <h2><span class="pulse" aria-hidden="true"></span>Your Docker</h2>
-        <div class="segmented" role="group" aria-label="What to show">
+    <aside class="docker" aria-label="Your Docker">
+      <details class="docker-fold" id="docker-fold" open>
+        <summary>
+          <svg class="fold-mark" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1v8l5-4z"/></svg>
+          <span class="docker-name">Your Docker</span>
+          <span class="docker-sum" id="docker-sum"></span>
+        </summary>
+        <div class="scope" role="group" aria-label="Show">
           <button type="button" data-scope="exercise" aria-pressed="true">This exercise</button>
           <button type="button" data-scope="all" aria-pressed="false">Everything</button>
         </div>
-      </div>
-      <div id="live-body" class="live-body"></div>
+        <div id="docker-body">
+          <div class="skel" aria-label="Loading your containers"><i></i><i></i><i></i></div>
+        </div>
+      </details>
     </aside>
   </div>
 
   <div class="toast" id="toast" role="status" hidden></div>
 
-  <dialog id="copy-dialog">
+  <dialog class="copy" id="copy-dialog" aria-labelledby="copy-title">
     <form method="dialog">
-      <h3>Copy this into your assistant</h3>
-      <p>Your browser blocked the clipboard, so here it is to copy by hand.</p>
-      <textarea id="copy-text" readonly></textarea>
-      <div class="dialog-actions"><button class="btn btn-primary" value="close">Done</button></div>
+      <h2 id="copy-title">Copy this into your assistant</h2>
+      <p>The browser kept the clipboard closed, so here it is to copy by hand.</p>
+      <textarea id="copy-text" name="message" readonly aria-label="Message for your assistant"></textarea>
+      <div class="copy-actions"><button class="btn btn--primary" value="close" type="submit">Done</button></div>
     </form>
   </dialog>
 </body>
