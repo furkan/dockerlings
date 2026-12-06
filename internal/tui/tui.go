@@ -506,7 +506,7 @@ func (m model) pageContent() (string, error) {
 func (m model) runCheck() tea.Cmd {
 	cur := m.course.Exercises[m.cursor]
 	return func() tea.Msg {
-		res, err := course.Run(context.Background(), course.Dir(cur), io.Discard)
+		res, err := course.Run(context.Background(), course.Dir(cur), io.Discard, nil)
 		if err != nil {
 			return checkResultMsg{success: false, id: cur.ID, output: err.Error()}
 		}

@@ -5,8 +5,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/furkan/dockerlings/internal/exercises"
 	"github.com/furkan/dockerlings/internal/progress"
@@ -37,7 +39,7 @@ func fakeExercise(t *testing.T, body string) string {
 
 func TestRunPassed(t *testing.T) {
 	dir := fakeExercise(t, `log_info "Looking"; log_success "All good."`)
-	res, err := Run(context.Background(), dir, io.Discard)
+	res, err := Run(context.Background(), dir, io.Discard, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +58,7 @@ func TestRunPassed(t *testing.T) {
 func TestRunLogFail(t *testing.T) {
 	// Quotes, backslashes and & must survive the trip through bash and JSON.
 	dir := fakeExercise(t, `log_info "Step one"; log_fail "Got 'a\\b' & \"c\"" "Expected: 'Hello'"`)
-	res, err := Run(context.Background(), dir, io.Discard)
+	res, err := Run(context.Background(), dir, io.Discard, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +73,7 @@ func TestRunLogFail(t *testing.T) {
 
 func TestRunStoppedBySetE(t *testing.T) {
 	dir := fakeExercise(t, `log_info "Running the container..."; false; log_success "unreachable"`)
-	res, err := Run(context.Background(), dir, io.Discard)
+	res, err := Run(context.Background(), dir, io.Discard, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,5 +127,51 @@ func TestFindRootAndExerciseAt(t *testing.T) {
 		if got := ExerciseAt(root, dir); got != want {
 			t.Errorf("ExerciseAt(%q) = %q, want %q", dir, got, want)
 		}
+	}
+}
+
+func TestRunReportsEventsLive(t *testing.T) {
+	dir := fakeExercise(t, `log_info "first"; sleep 1; log_info "second"`)
+	start := time.Now()
+	var firstAt time.Duration
+	res, err := Run(context.Background(), dir, io.Discard, func(ev Event) {
+		if ev.Message == "first" {
+			firstAt = time.Since(start)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Events) != 2 {
+		t.Fatalf("events = %+v", res.Events)
+	}
+	if firstAt == 0 || firstAt > time.Since(start)-500*time.Millisecond {
+		t.Fatalf("first event arrived at %v, not while the check was running (it took %v)", firstAt, time.Since(start))
+	}
+}
+
+func TestCancelRunsCleanup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows kills a cancelled check")
+	}
+	mark := filepath.Join(t.TempDir(), "cleaned")
+	// Replace the docker cleanup with a marker; sleep stands in for a long
+	// docker command that bash waits on.
+	dir := fakeExercise(t, `trap 'echo yes > "`+mark+`"' EXIT; log_info "started"; sleep 30`)
+	ctx, cancel := context.WithCancel(context.Background())
+	start := time.Now()
+	_, err := Run(ctx, dir, io.Discard, func(ev Event) {
+		if ev.Message == "started" {
+			cancel()
+		}
+	})
+	if err == nil {
+		t.Fatal("want a cancelled error")
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("cancel took %v: the interrupt did not stop the running command", took)
+	}
+	if _, err := os.Stat(mark); err != nil {
+		t.Fatal("the cleanup trap did not run")
 	}
 }

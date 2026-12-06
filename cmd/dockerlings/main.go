@@ -61,7 +61,8 @@ func main() {
 		Short: "Learn Docker by doing",
 		Long: `Learn Docker by doing.
 
-Use "dockerlings watch" for the interactive TUI, or the plain commands below
+Use "dockerlings watch" for the interactive TUI, "dockerlings serve" for the
+web UI, or the plain commands below
 from a shell or an AI coding assistant. Commands that take an exercise id
 default to the exercise directory you are in, or else your current exercise.`,
 		SilenceUsage:  true,
@@ -74,7 +75,7 @@ default to the exercise directory you are in, or else your current exercise.`,
 			return enterRoot()
 		},
 	}
-	rootCmd.AddCommand(watchCmd, listCmd(), showCmd(), hintCmd(), checkCmd())
+	rootCmd.AddCommand(watchCmd, serveCmd(), listCmd(), showCmd(), hintCmd(), checkCmd())
 
 	if err := rootCmd.Execute(); err != nil {
 		if errors.Is(err, errCheckFailed) {

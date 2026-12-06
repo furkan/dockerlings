@@ -44,12 +44,32 @@ go build -o bin/dockerlings$(go env GOEXE) ./cmd/dockerlings
 
 Use ↑↓ to navigate • c to check your solution • h for hints • q to quit
 
+## Prefer the browser?
+
+```bash
+./bin/dockerlings$(go env GOEXE) serve
+```
+
+This opens the same exercises in your browser, with the same progress. You still type the Docker
+commands in your own terminal, and the page adds:
+
+- **A live view of your Docker.** Your containers, networks, volumes and published ports update as
+  you create them, filtered to the current exercise. A container that exited, a port you forgot to
+  publish, or a container on the wrong network shows up right away.
+- **Step-by-step checks.** Each step of the check appears as it runs, and a failure says what is
+  wrong.
+- **"Ask my assistant".** It copies the exercise, your files, your last check and your containers
+  as one message for Claude Code, Codex or any chat assistant, with a request to tutor you
+  rather than solve it.
+
+The server listens on `localhost` only.
+
 > **Windows:** run these commands in **Git Bash** or **WSL**. The checks are bash scripts.
 > From PowerShell or cmd, `bash` may start WSL, which cannot read Windows paths.
 
 ## Without the TUI
 
-Every action in the TUI is also a plain command. Run them anywhere in the repository; inside an
+Every action in the TUI and the web UI is also a plain command. Run them anywhere in the repository; inside an
 exercise directory the exercise id is optional.
 
 ```bash

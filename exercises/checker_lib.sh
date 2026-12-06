@@ -144,7 +144,9 @@ cleanup() {
   DOCKERLINGS_EVENTS='' log_info "Cleaning up resources..."
   for container in "${CONTAINERS_TO_CLEAN[@]}"; do
     docker stop "$container" >/dev/null 2>&1 || true
-    docker rm "$container" >/dev/null 2>&1 || true
+    # -v removes the container's anonymous volumes (postgres declares one),
+    # which would otherwise pile up after every check. Named volumes stay.
+    docker rm -v "$container" >/dev/null 2>&1 || true
   done
   for image in "${IMAGES_TO_CLEAN[@]}"; do
     docker rmi "$image" >/dev/null 2>&1 || true

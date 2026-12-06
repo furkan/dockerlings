@@ -95,7 +95,8 @@ exercise.
 When a check fails, read `failure` and `output_tail`, then help the learner
 find the cause, following the rules above. Don't fix it for them.
 
-The learner can also use the interactive TUI: `bin/dockerlings watch`.
+The learner can also use the interactive TUI (`bin/dockerlings watch`) or the
+web UI (`bin/dockerlings serve`). Both share progress with these commands.
 
 ## Working on Dockerlings (maintainers)
 
@@ -109,6 +110,11 @@ Normal coding-assistant rules apply here; the tutor rules above don't.
   - `internal/course`: the core with no UI. It holds exercise state and
     progress, and runs checks.
   - `internal/tui`: the Bubble Tea UI.
+  - `internal/web`: the web UI (`dockerlings serve`). The HTTP server and the
+    Docker live view are in Go. The page is plain HTML, CSS and JS in
+    `internal/web/static/`, embedded in the binary, with no build step and no
+    CDN. The server answers only on localhost and needs an `X-Dockerlings: 1`
+    header on POSTs. Keep both rules: it runs Docker and reads local files.
   - `cmd/dockerlings`: the CLI commands.
 - Check scripts start with `set -euo pipefail` and `source ../checker_lib.sh`,
   and report through `log_info`, `log_success` and `log_fail "message" "hint"`.

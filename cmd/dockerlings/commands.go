@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -224,7 +225,11 @@ func checkCmd() *cobra.Command {
 			} else {
 				fmt.Printf("Checking %s · %s\n\n", ex.ID, ex.Title)
 			}
-			res, err := c.Check(context.Background(), ex, live)
+			// The check runs in its own process group, so Ctrl-C reaches it
+			// through ctx: it stops and cleans up before we exit.
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+			defer stop()
+			res, err := c.Check(ctx, ex, live, nil)
 			if err != nil {
 				return err
 			}

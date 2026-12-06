@@ -1,7 +1,6 @@
 package course
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,7 +10,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
+	"time"
 )
+
+// eventPollInterval is how often a running check's events file is read, so
+// onEvent sees each step while the check is still running.
+const eventPollInterval = 150 * time.Millisecond
+
+// cancelGrace is how long a cancelled check gets to run its cleanup trap
+// (stopping containers, removing images) before it is killed.
+const cancelGrace = 15 * time.Second
 
 // Event types written by exercises/checker_lib.sh.
 const (
@@ -45,10 +54,14 @@ type Result struct {
 }
 
 // Run executes check.sh in dir and collects its events. out receives the
-// output live (use io.Discard to only collect it). An error means the check
-// could not run at all; a check that runs and fails is a Result with Passed
-// false.
-func Run(ctx context.Context, dir string, out io.Writer) (*Result, error) {
+// output live (use io.Discard to only collect it), and onEvent, if not nil,
+// receives each event as the check reports it. Both may be called from
+// different goroutines, but never at the same time.
+//
+// An error means the check could not run at all; a check that runs and fails
+// is a Result with Passed false. Cancelling ctx interrupts the check, which
+// then still cleans up after itself.
+func Run(ctx context.Context, dir string, out io.Writer, onEvent func(Event)) (*Result, error) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -69,39 +82,114 @@ func Run(ctx context.Context, dir string, out io.Writer) (*Result, error) {
 	// Forward slashes: Git Bash on Windows accepts C:/..., and the path holds
 	// no backslashes for bash to misread.
 	cmd.Env = append(os.Environ(), "DOCKERLINGS_EVENTS="+filepath.ToSlash(eventsPath))
-	var buf bytes.Buffer
-	w := io.MultiWriter(&buf, out)
-	cmd.Stdout, cmd.Stderr = w, w
+	interruptible(cmd) // cancelling ctx lets the cleanup trap run
+	cmd.WaitDelay = cancelGrace
 
-	runErr := cmd.Run()
-	var exitErr *exec.ExitError
-	if runErr != nil && !errors.As(runErr, &exitErr) {
-		return nil, fmt.Errorf("could not run the check: %w", runErr)
+	var mu sync.Mutex // out and onEvent are never called at the same time
+	var buf bytes.Buffer
+	cmd.Stdout = lockedWriter{&mu, io.MultiWriter(&buf, out)}
+	cmd.Stderr = cmd.Stdout
+	tail := &eventTail{path: eventsPath}
+	emit := func() {
+		for _, ev := range tail.next() {
+			if onEvent != nil {
+				mu.Lock()
+				onEvent(ev)
+				mu.Unlock()
+			}
+		}
 	}
 
-	res := &Result{Passed: runErr == nil, Output: buf.String(), Events: readEvents(eventsPath)}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("could not run the check: %w", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	ticker := time.NewTicker(eventPollInterval)
+	defer ticker.Stop()
+	var runErr error
+wait:
+	for {
+		select {
+		case runErr = <-done:
+			break wait
+		case <-ticker.C:
+			emit()
+		}
+	}
+	emit() // whatever the script wrote last
+
+	var exitErr *exec.ExitError
+	if runErr != nil && !errors.As(runErr, &exitErr) && ctx.Err() == nil {
+		return nil, fmt.Errorf("could not run the check: %w", runErr)
+	}
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("check cancelled: %w", ctx.Err())
+	}
+
+	evs := tail.events
+	if evs == nil {
+		evs = []Event{} // JSON [] rather than null
+	}
+	res := &Result{Passed: runErr == nil, Output: buf.String(), Events: evs}
 	if !res.Passed {
 		res.Failure = failureFrom(res.Events, exitErr)
 	}
 	return res, nil
 }
 
-// readEvents parses the events file, skipping lines that are not valid JSON.
-func readEvents(path string) []Event {
-	evs := []Event{}
-	f, err := os.Open(path)
+// lockedWriter serializes writes with the event callback.
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+// eventTail reads the events file as the check appends to it.
+type eventTail struct {
+	path    string
+	offset  int64
+	partial []byte  // a line the script has not finished writing
+	events  []Event // every event read so far
+}
+
+// next returns the events written since the last call. Lines that are not
+// valid JSON are skipped.
+func (t *eventTail) next() []Event {
+	f, err := os.Open(t.path)
 	if err != nil {
-		return evs
+		return nil
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
-	for sc.Scan() {
+	if _, err := f.Seek(t.offset, io.SeekStart); err != nil {
+		return nil
+	}
+	data, err := io.ReadAll(f)
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	t.offset += int64(len(data))
+	data = append(t.partial, data...)
+
+	var evs []Event
+	for {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			break
+		}
 		var ev Event
-		if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.Type != "" {
+		if json.Unmarshal(data[:i], &ev) == nil && ev.Type != "" {
 			evs = append(evs, ev)
 		}
+		data = data[i+1:]
 	}
+	t.partial = append([]byte(nil), data...)
+	t.events = append(t.events, evs...)
 	return evs
 }
 

@@ -95,13 +95,13 @@ func Dir(ex exercises.Exercise) string {
 // ErrLocked is returned by Check for an exercise whose prerequisite is not done.
 var ErrLocked = errors.New("exercise is locked")
 
-// Check runs ex's check script, streaming its output to out, and records the
+// Check runs ex's check script (see Run for out and onEvent) and records the
 // exercise as done if it passes. It refuses a locked exercise.
-func (c *Course) Check(ctx context.Context, ex exercises.Exercise, out io.Writer) (*Result, error) {
+func (c *Course) Check(ctx context.Context, ex exercises.Exercise, out io.Writer, onEvent func(Event)) (*Result, error) {
 	if c.State(ex) == StateLocked {
 		return nil, fmt.Errorf("%w: finish %s before %s", ErrLocked, ex.DependsOn, ex.ID)
 	}
-	res, err := Run(ctx, Dir(ex), out)
+	res, err := Run(ctx, Dir(ex), out, onEvent)
 	if err != nil {
 		return nil, err
 	}
