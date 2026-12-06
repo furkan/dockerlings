@@ -47,15 +47,59 @@ Use ↑↓ to navigate • c to check your solution • h for hints • q to qui
 > **Windows:** run these commands in **Git Bash** or **WSL**. The checks are bash scripts.
 > From PowerShell or cmd, `bash` may start WSL, which cannot read Windows paths.
 
-## Test a solution manually (optional)
+## Prefer the browser?
 
 ```bash
-cd exercises/core-01
-bash check.sh   # see detailed feedback
+./bin/dockerlings$(go env GOEXE) serve
 ```
+
+This opens the same exercises in your browser, with the same progress. You still type the Docker
+commands in your own terminal, and the page adds:
+
+- **A live view of your Docker.** Your containers, networks, volumes and published ports update as
+  you create them, filtered to the current exercise. A container that exited, a port you forgot to
+  publish, or a container on the wrong network shows up right away.
+- **Step-by-step checks.** Each step of the check appears as it runs, and a failure says what is
+  wrong.
+- **"Ask my assistant".** It copies the exercise, your files, your last check and your containers
+  as one message for Claude Code, Codex or any chat assistant, with a request to tutor you
+  rather than solve it.
+
+The server listens on `localhost` only.
+
+## Without the TUI
+
+Everything the TUI does is also a plain command. Run them anywhere in the repository; inside an
+exercise directory the exercise id is optional.
+
+```bash
+./bin/dockerlings list            # exercises and your progress
+./bin/dockerlings show core-01    # the instructions
+./bin/dockerlings check core-01   # verify your solution, with detailed feedback
+./bin/dockerlings hint core-01    # stuck?
+```
+
+Add `--json` to any of them for output a script or an AI assistant can read.
+
+## Learning with an AI assistant
+
+Using Claude Code, Codex or another coding agent? Open it in this repository. `AGENTS.md`
+(which `CLAUDE.md` imports) tells it to **tutor** you instead of solving the exercises: it
+asks questions, runs read-only `docker` commands and `dockerlings check --json` to see what
+went wrong, and gives hints step by step. It shows a full solution only if you ask for one.
+
+You can ask it to switch modes at any time:
+
+- **"Review mode"**: you write the solution, and it reviews it like a senior engineer would.
+- **"Pair mode"**: it writes part of a solution, and you finish it.
 
 ## Made for
 
 - Beginners who want to understand Docker commands
 - Intermediate devs preparing for real-world container workflows
 - Anyone who learns best by breaking and fixing things
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how the project is laid out and how to build, test and add
+exercises.

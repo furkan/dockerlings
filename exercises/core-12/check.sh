@@ -10,7 +10,7 @@ PROJECT_NAME=$(basename "$PWD")
 NETWORK_NAME="${PROJECT_NAME}_default"
 
 cleanup() {
-  log_info "Shutting down Docker Compose project..."
+  log_cleanup "Shutting down Docker Compose project..."
   if [ -f "$COMPOSE_FILE" ]; then
     docker compose down -v --remove-orphans >/dev/null 2>&1 || true
   fi

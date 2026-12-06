@@ -59,7 +59,22 @@ func (p *Progress) Save() error {
 		return fmt.Errorf("failed to encode progress to JSON: %w", err)
 	}
 
-	return os.WriteFile(path, data, 0o644)
+	// Write a temporary file and rename it over the old one, so another
+	// dockerlings process (the web UI and the CLI can run together) never
+	// reads a half-written file.
+	tmp, err := os.CreateTemp(filepath.Dir(path), progressFile+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("could not save progress: %w", err)
+	}
+	defer os.Remove(tmp.Name()) // no-op after a successful rename
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("could not save progress: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("could not save progress: %w", err)
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func (p *Progress) IsCompleted(id string) bool {

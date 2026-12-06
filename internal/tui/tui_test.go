@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/furkan/dockerlings/internal/course"
 	"github.com/furkan/dockerlings/internal/exercises"
 	"github.com/furkan/dockerlings/internal/progress"
 )
@@ -26,7 +27,7 @@ func newTestModel(t *testing.T, size tea.WindowSizeMsg) model {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := NewModel(cfg.Exercises, &progress.Progress{})
+	m := NewModel(course.New(cfg.Exercises, &progress.Progress{}))
 	updated, _ := m.Update(size)
 	return updated.(model)
 }
@@ -37,7 +38,7 @@ func TestPagesFitViewport(t *testing.T) {
 	longOutput := "❌ Failed: " + strings.Repeat("word ", 60)
 	for _, size := range sizes {
 		m := newTestModel(t, size)
-		for i, ex := range m.exercises {
+		for i, ex := range m.course.Exercises {
 			m.cursor = i
 			m.checkOutput = longOutput
 			for _, p := range []page{pagePrompt, pageHint, pageOutput} {
@@ -109,11 +110,40 @@ func TestResizeRewrapsPageAndKeepsStatus(t *testing.T) {
 // Moving down the list must open the next page at its first line.
 func TestMoveDownStartsAtTop(t *testing.T) {
 	m := newTestModel(t, sizes[0])
-	for range m.exercises {
+	for range m.course.Exercises {
 		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
 		m = updated.(model)
 		if m.viewport.YOffset != 0 {
-			t.Fatalf("%s opened scrolled to line %d", m.exercises[m.cursor].ID, m.viewport.YOffset)
+			t.Fatalf("%s opened scrolled to line %d", m.course.Exercises[m.cursor].ID, m.viewport.YOffset)
 		}
+	}
+}
+
+// Quitting during a check stops it and waits for its cleanup; a second q
+// quits at once.
+func TestQuitDuringCheckWaitsForCleanup(t *testing.T) {
+	m := newTestModel(t, sizes[0])
+	stopped := false
+	m.isChecking = true
+	m.stopCheck = func() { stopped = true }
+
+	q := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")}
+	next, cmd := m.Update(q)
+	m = next.(model)
+	if !stopped || !m.quitting {
+		t.Fatal("q during a check must stop the check")
+	}
+	if cmd != nil {
+		if _, quit := cmd().(tea.QuitMsg); quit {
+			t.Fatal("q during a check must wait for its cleanup")
+		}
+	}
+
+	_, cmd = m.Update(checkResultMsg{id: "core-01"})
+	if cmd == nil {
+		t.Fatal("the check's end must quit")
+	}
+	if _, quit := cmd().(tea.QuitMsg); !quit {
+		t.Fatal("the check's end must quit")
 	}
 }

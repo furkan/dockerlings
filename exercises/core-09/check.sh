@@ -12,7 +12,7 @@ cp "$TEST_FILE_PATH" "$BACKUP_FILE"
 MODIFIED_CONTENT="<h1>Version 2 - Modified by Checker</h1>"
 
 cleanup_file() {
-  log_info "Restoring original file content..."
+  log_cleanup "Restoring original file content..."
   if [ -f "$BACKUP_FILE" ]; then
     mv "$BACKUP_FILE" "$TEST_FILE_PATH"
   fi

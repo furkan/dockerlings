@@ -9,9 +9,46 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
+# --- Machine-Readable Events ---
+# When dockerlings runs a check it sets DOCKERLINGS_EVENTS to a file path, and
+# every log_* call below also appends one JSON line there, e.g.
+#   {"type":"fail","message":"Container 'web' is not running.","hint":"..."}
+# Types: info, pass, fail. The colored terminal output stays the same, so a
+# check run by hand (`bash check.sh`) behaves exactly as before.
+
+# Usage: _json_string "text"  ->  prints "text" as a JSON string literal
+_json_string() {
+  # Drop control characters JSON cannot hold raw (keep \t \n \r, escaped below).
+  local s bs="\\" q='"'
+  # LC_ALL=C: BSD tr (macOS) rejects invalid UTF-8 in other locales.
+  s=$(printf '%s' "$1" | LC_ALL=C tr -d '\000-\010\013\014\016-\037')
+  # Replacements are quoted: bash 5.2 treats an unquoted & or \ in them specially.
+  s=${s//"$bs"/"$bs$bs"}
+  s=${s//"$q"/"$bs$q"}
+  s=${s//$'\t'/"${bs}t"}
+  s=${s//$'\n'/"${bs}n"}
+  s=${s//$'\r'/"${bs}r"}
+  printf '"%s"' "$s"
+}
+
+# Usage: _emit_event "type" "message" ["hint"]
+_emit_event() {
+  [ -n "${DOCKERLINGS_EVENTS:-}" ] || return 0
+  {
+    printf '{"type":"%s","message":' "$1"
+    _json_string "$2"
+    if [ -n "${3:-}" ]; then
+      printf ',"hint":'
+      _json_string "$3"
+    fi
+    printf '}\n'
+  } >>"$DOCKERLINGS_EVENTS"
+}
+
 # Usage: log_success "Message"
 log_success() {
   echo -e "${GREEN}✅ Success: $1${NC}"
+  _emit_event pass "$1"
 }
 
 # Usage: log_fail "Message" ["Hint"]
@@ -20,12 +57,26 @@ log_fail() {
   if [ -n "${2:-}" ]; then
     echo "Hint: $2"
   fi
+  _emit_event fail "$1" "${2:-}"
   exit 1
 }
 
 # Usage: log_info "Message"
 log_info() {
   echo -e "${YELLOW}--> $1${NC}"
+  _emit_event info "$1"
+}
+
+# Usage: log_cleanup "Message"
+# The first line of every cleanup trap. A check can outlive the dockerlings
+# process that reads its output (the TUI quit, the terminal closed): every
+# write then goes to a closed pipe, and SIGPIPE would end bash before anything
+# is removed. So ignore SIGPIPE, and let the message fail quietly. It is not
+# an event either: cleanup runs after every check, so it is never the step
+# that failed.
+log_cleanup() {
+  trap '' PIPE
+  DOCKERLINGS_EVENTS='' log_info "$1" || true
 }
 
 # --- Prerequisite Checks ---
@@ -102,10 +153,13 @@ declare -a IMAGES_TO_CLEAN=("${IMAGES_TO_CLEAN[@]:-}")
 declare -a NETWORKS_TO_CLEAN=("${NETWORKS_TO_CLEAN[@]:-}")
 
 cleanup() {
-  log_info "Cleaning up resources..."
+  log_cleanup "Cleaning up resources..."
   for container in "${CONTAINERS_TO_CLEAN[@]}"; do
-    docker stop "$container" >/dev/null 2>&1 || true
-    docker rm "$container" >/dev/null 2>&1 || true
+    # -f kills at once: docker stop waits 10s for a process that ignores
+    # SIGTERM (busybox sleep does). -v removes the container's anonymous
+    # volumes (postgres declares one), which would otherwise pile up after
+    # every check; named volumes stay.
+    docker rm -fv "$container" >/dev/null 2>&1 || true
   done
   for image in "${IMAGES_TO_CLEAN[@]}"; do
     docker rmi "$image" >/dev/null 2>&1 || true

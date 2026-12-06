@@ -20,7 +20,7 @@ require_file "run-containers.sh"
 log_info "Executing your 'run-containers.sh' script..."
 chmod +x run-containers.sh
 # Remove containers left over from the learner testing their own script.
-docker rm -f "$APP_CONTAINER_NAME" "$DB_CONTAINER_NAME" >/dev/null 2>&1 || true
+docker rm -fv "$APP_CONTAINER_NAME" "$DB_CONTAINER_NAME" >/dev/null 2>&1 || true
 ./run-containers.sh
 sleep 5
 

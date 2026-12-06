@@ -8,7 +8,7 @@ REDIS_CONTAINER_NAME="c13-redis"
 HOST_PORT="8013"
 
 cleanup() {
-  log_info "Shutting down Docker Compose project..."
+  log_cleanup "Shutting down Docker Compose project..."
   if [ -f "$COMPOSE_FILE" ]; then
     docker compose down -v --rmi local --remove-orphans >/dev/null 2>&1 || true
   fi
