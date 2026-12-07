@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"os/signal"
 	"runtime"
@@ -32,8 +33,9 @@ func serveCmd() *cobra.Command {
 		Long: `Start the web UI: the exercises, checks and progress of the TUI, plus a
 live view of your containers, networks and volumes.
 
-It listens on localhost only. Your progress is shared with the TUI and the
-other commands.`,
+It listens on localhost only. In GitHub Codespaces, open it at the address
+it prints: the codespace forwards the port to you, behind your GitHub sign-in.
+Your progress is shared with the TUI and the other commands.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := exercises.LoadConfig()
@@ -49,7 +51,11 @@ other commands.`,
 			if err != nil {
 				return err
 			}
-			url := fmt.Sprintf("http://localhost:%d", ln.Addr().(*net.TCPAddr).Port)
+			listenPort := ln.Addr().(*net.TCPAddr).Port
+			url := fmt.Sprintf("http://localhost:%d", listenPort)
+			if forwarded, ok := web.CodespacesURL(listenPort, os.Getenv); ok {
+				url = forwarded
+			}
 
 			ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
 			defer stop()
@@ -88,13 +94,17 @@ other commands.`,
 	return cmd
 }
 
-// openBrowser opens url in the default browser, if there is one.
+// openBrowser opens url in the default browser, if there is one. $BROWSER
+// comes first: Codespaces and VS Code remote terminals set it to a helper
+// that opens the learner's own browser, where xdg-open does not exist.
 func openBrowser(url string) {
 	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
+	switch {
+	case os.Getenv("BROWSER") != "":
+		cmd = exec.Command(os.Getenv("BROWSER"), url)
+	case runtime.GOOS == "darwin":
 		cmd = exec.Command("open", url)
-	case "windows":
+	case runtime.GOOS == "windows":
 		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
 	default:
 		cmd = exec.Command("xdg-open", url)

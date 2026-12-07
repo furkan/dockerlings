@@ -4,8 +4,9 @@
 //
 // The server runs Docker commands and reads files on the learner's machine,
 // so it listens on localhost only, answers only requests addressed to
-// localhost (against DNS rebinding), and accepts POSTs only with a custom
-// header, which a page on another origin cannot send (against CSRF).
+// localhost or, in GitHub Codespaces, to the codespace's own forwarded address
+// (against DNS rebinding), and accepts POSTs only with a custom header, which
+// a page on another origin cannot send (against CSRF).
 package web
 
 import (
@@ -17,6 +18,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"runtime"
 	"sync"
@@ -81,7 +83,7 @@ func guard(next http.Handler) http.Handler {
 		if err != nil {
 			host = r.Host
 		}
-		if host != "localhost" && host != "127.0.0.1" && host != "[::1]" && host != "::1" {
+		if !allowedHost(host, os.Getenv) {
 			http.Error(w, "dockerlings only answers on localhost", http.StatusForbidden)
 			return
 		}

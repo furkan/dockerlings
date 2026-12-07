@@ -62,6 +62,16 @@ func TestGuard(t *testing.T) {
 		t.Errorf("another host name (DNS rebinding) must be refused, got %d", code)
 	}
 
+	t.Setenv(envCodespaces, "true")
+	t.Setenv(envCodespaceName, "my-codespace")
+	t.Setenv(envForwardingDomain, "app.github.dev")
+	if code := get("my-codespace-4280.app.github.dev"); code != 200 {
+		t.Errorf("this codespace's forwarded address: got %d", code)
+	}
+	if code := get("evil.example:4280"); code != 403 {
+		t.Errorf("in a codespace, another host name must still be refused, got %d", code)
+	}
+
 	res, err := http.Post(srv.URL+"/api/exercises/x/check", "text/plain", nil)
 	must(t, err)
 	res.Body.Close()

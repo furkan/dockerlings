@@ -1,0 +1,47 @@
+// Dev container for GitHub Codespaces (and VS Code Dev Containers): Go to
+// build dockerlings, and a Docker engine of its own inside the container.
+//
+// Docker-in-Docker rather than the host's Docker socket: the exercises
+// bind-mount files from the workspace (core-09), and only a Docker engine
+// running inside this container sees the workspace at the same paths.
+{
+  "name": "Dockerlings",
+  "image": "mcr.microsoft.com/devcontainers/go:1.25",
+  "features": {
+    // Docker engine, CLI and Compose v2 (the checks need `docker compose`).
+    // moby: false installs Docker CE from Docker's own repository: the
+    // image is Debian trixie, which has no moby packages, and Docker CE is
+    // also what most learners install on their own machines.
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "moby": false
+    }
+  },
+  "hostRequirements": {
+    "cpus": 2
+  },
+
+  // Build once, and put bin/ on PATH so `dockerlings` works from any
+  // directory in the workspace, like the README's ./bin/dockerlings.
+  "postCreateCommand": "go build -o bin/dockerlings ./cmd/dockerlings",
+  "remoteEnv": {
+    "PATH": "${containerWorkspaceFolder}/bin:${containerEnv:PATH}"
+  },
+
+  // The web UI (`dockerlings serve`). serve opens the browser itself, so the
+  // editor does not open it a second time.
+  "forwardPorts": [4280],
+  "portsAttributes": {
+    "4280": {
+      "label": "Dockerlings web UI",
+      "onAutoForward": "silent"
+    }
+  },
+
+  // No Docker extension on purpose: learners type the docker commands
+  // themselves, and the web UI already shows their containers.
+  "customizations": {
+    "codespaces": {
+      "openFiles": ["README.md"]
+    }
+  }
+}

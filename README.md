@@ -47,6 +47,22 @@ Use ↑↓ to navigate • c to check your solution • h for hints • q to qui
 > **Windows:** run these commands in **Git Bash** or **WSL**. The checks are bash scripts.
 > From PowerShell or cmd, `bash` may start WSL, which cannot read Windows paths.
 
+### Or: nothing to install, in GitHub Codespaces
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/furkan/dockerlings)
+
+This opens Dockerlings in your browser, with Go, Docker and a built `dockerlings` ready. When the
+terminal appears, run:
+
+```bash
+dockerlings watch    # the TUI
+dockerlings serve    # or the web UI, in a new browser tab
+```
+
+The codespace runs on your own GitHub account and uses its free monthly Codespaces hours. Stop it
+when you take a break (it also stops by itself after a while). Your files and progress stay until
+you delete it.
+
 ## Prefer the browser?
 
 ```bash
@@ -65,7 +81,8 @@ commands in your own terminal, and the page adds:
   as one message for Claude Code, Codex or any chat assistant, with a request to tutor you
   rather than solve it.
 
-The server listens on `localhost` only.
+The server listens on `localhost` only. In Codespaces, it opens at the address the codespace
+forwards to you, which only you can reach while signed in to GitHub.
 
 ## Without the TUI
 
