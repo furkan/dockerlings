@@ -243,6 +243,20 @@ h1 { font-size: var(--text-2xl); max-width: 24ch; }
 .file-name .lang { margin-left: auto; font-weight: 400; font-size: var(--text-xs); color: var(--color-muted); }
 .file pre { margin: 0; padding: var(--space-sm) 0; overflow-x: auto; font-size: var(--text-sm); line-height: 1.6; color: var(--color-ink-2); }
 .file .note { padding: var(--space-sm) 0; color: var(--color-muted); font-size: var(--text-sm); }
+.file-name .btn--edit { min-height: 28px; margin-left: var(--space-xs); padding-inline: var(--space-2xs); font-weight: 600; }
+.file-name code + .btn--edit { margin-left: auto; }
+.editor { display: grid; gap: var(--space-xs); padding-top: var(--space-sm); }
+.editor-text {
+  width: 100%; padding: var(--space-sm); border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-control);
+  background: var(--color-paper); color: var(--color-ink); font-family: var(--font-code); font-size: var(--text-sm); line-height: 1.6;
+  resize: vertical; tab-size: 4;
+}
+.editor-text:focus-visible { outline-offset: -2px; }
+.editor-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
+.editor-note { flex: 1; min-width: 12rem; font-size: var(--text-sm); color: var(--color-muted); }
+.editor-note.warn { color: var(--color-ink); }
+.editor-note .btn--text { display: inline; min-height: 0; padding: 0; font-size: inherit; text-decoration-color: var(--color-ink); }
+.create { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); color: var(--color-ink-2); font-size: var(--text-sm); }
 
 /* ── Your Docker ─────────────────────────────────────────── */
 .docker-fold summary { display: flex; align-items: baseline; gap: var(--space-xs); list-style: none; cursor: default; }
@@ -312,6 +326,7 @@ h1 { font-size: var(--text-2xl); max-width: 24ch; }
   .doc { padding-top: var(--space-md); padding-bottom: var(--space-xl); }
 }
 @media (max-width: 40rem) {
+  .editor-text { font-size: var(--text-md); } /* under 16px, phones zoom in on focus */
   .wordmark { display: none; }
   .progress { order: 0; }
   .actions { width: 100%; margin-left: 0; }

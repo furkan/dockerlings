@@ -47,6 +47,14 @@ exercises/run_shellcheck_all.sh
 - It runs Docker and reads local files, so the server answers only on
   localhost and only to requests addressed to localhost, and it needs an
   `X-Dockerlings: 1` header on POSTs. Keep all three.
+- "Your files" can edit files, within an allowlist in `internal/web/edit.go`:
+  existing Docker files and code, and a new `Dockerfile`,
+  `docker-compose.yml` or `.dockerignore` when the exercise names it. Never
+  the exercise's `check.sh`, `hint.md` or `prompt.md`, and no `.txt` but
+  `requirements.txt`: checks read files like `logs.txt` as the output of a
+  Docker command, and typing one in the
+  browser would pass the check without running the command. A save carries
+  the version it read and is refused if the file changed since.
 - The design follows the Ink theme of [Hallmark](https://github.com/Nutlope/hallmark)
   for app screens; the stamp at the top of `style.css` records it. Colours go
   only through the tokens, labels are sentence case, rows are parted by

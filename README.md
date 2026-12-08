@@ -1,105 +1,59 @@
 # Dockerlings
-**Learn Docker by doing – the fun, interactive way**
 
-> Need help with Docker?
-> 
-> I help teams containerize applications, improve development environments and CI/CD pipelines, and troubleshoot Docker deployments.
-Available for consulting and training → furkanaldemir@gmail.com
+Learn Docker by doing. Fifteen hands-on exercises take you from your first container to multi-stage builds, and a script checks each one.
 
----
+> Need help with Docker? I help teams containerize applications, improve CI/CD pipelines and fix Docker deployments. Write to furkanaldemir@gmail.com.
 
-[![asciicast](https://asciinema.org/a/758902.svg)](https://asciinema.org/a/758902)
+[![Dockerlings in the terminal](docs/demo.gif)](https://asciinema.org/a/758902)
 
----
+## Learn with your AI assistant
 
-- **100% interactive TUI** – Beautiful terminal interface powered by Bubble Tea  
-- **Instant verification** – Run `check` and know immediately if you're right  
-- **Progressive curriculum** – 15+ carefully crafted exercises that build on each other  
-- **Real-world skills** – From basic images to multi-stage builds, volumes, networks, and Compose  
-- **Zero friction** – Just clone, build, and start learning
+Paste this into Claude Code, Codex or another coding agent:
 
----
+```text
+Clone https://github.com/furkan/dockerlings and cd into it. Read AGENTS.md and
+follow it. You are my Docker tutor, not my solver. Build the CLI as it describes,
+run `bin/dockerlings list`, and start me on the current exercise.
+```
 
-## What you'll master
+The assistant asks questions, reads your containers and runs the checks. It shows a full solution only if you ask for one. Say "review mode" to have it review your solution, or "pair mode" to have it write part of one.
 
-| Exercise     | You’ll learn                                                                 |
-|--------------|-------------------------------------------------------------------------------|
-| core-01–04   | Running containers, logs, exec, file operations                              |
-| core-05–07   | Writing Dockerfiles, COPY, EXPOSE, ENV, LABEL                                |
-| core-08–09   | Persistent volumes & live-reloading bind mounts                              |
-| core-10–11   | Container networking and port publishing                                     |
-| core-12–14   | Docker Compose, multi-service apps, named volumes, custom networks          |
-| core-15      | Multi-stage builds for tiny, secure production images                        |
+## Learn on your own
 
-## Get started in 30 seconds
-
-> You need [go](https://go.dev/doc/install) and [docker](https://docs.docker.com/engine/install/) installed.
+You need [Go](https://go.dev/doc/install) and [Docker](https://docs.docker.com/engine/install/).
 
 ```bash
 git clone https://github.com/furkan/dockerlings.git
 cd dockerlings
 go build -o bin/dockerlings$(go env GOEXE) ./cmd/dockerlings
-./bin/dockerlings$(go env GOEXE) watch
+./bin/dockerlings$(go env GOEXE) watch   # in the terminal
+./bin/dockerlings$(go env GOEXE) serve   # or in the browser
 ```
 
-Use ↑↓ to navigate • c to check your solution • h for hints • q to quit
+In the terminal, use the up and down arrow keys to pick an exercise, `c` to check it, `h` for a hint and `q` to quit. The browser version also shows your containers, networks and volumes as you create them, and can edit the exercise files.
 
-> **Windows:** run these commands in **Git Bash** or **WSL**. The checks are bash scripts.
-> From PowerShell or cmd, `bash` may start WSL, which cannot read Windows paths.
-
-## Prefer the browser?
-
-```bash
-./bin/dockerlings$(go env GOEXE) serve
-```
-
-This opens the same exercises in your browser, with the same progress. You still type the Docker
-commands in your own terminal, and the page adds:
-
-- **A live view of your Docker.** Your containers, networks, volumes and published ports update as
-  you create them, filtered to the current exercise. A container that exited, a port you forgot to
-  publish, or a container on the wrong network shows up right away.
-- **Step-by-step checks.** Each step of the check appears as it runs, and a failure says what is
-  wrong.
-- **"Ask my assistant".** It copies the exercise, your files, your last check and your containers
-  as one message for Claude Code, Codex or any chat assistant, with a request to tutor you
-  rather than solve it.
-
-The server listens on `localhost` only.
-
-## Without the TUI
-
-Everything the TUI does is also a plain command. Run them anywhere in the repository; inside an
-exercise directory the exercise id is optional.
+Each action is also a plain command, and `--json` gives output a script can read:
 
 ```bash
 ./bin/dockerlings list            # exercises and your progress
 ./bin/dockerlings show core-01    # the instructions
-./bin/dockerlings check core-01   # verify your solution, with detailed feedback
-./bin/dockerlings hint core-01    # stuck?
+./bin/dockerlings check core-01   # check your solution
+./bin/dockerlings hint core-01    # a hint
 ```
 
-Add `--json` to any of them for output a script or an AI assistant can read.
+On Windows, run these in Git Bash. The checks are bash scripts, and `bash` started from PowerShell or cmd may be WSL, which cannot read Windows paths.
 
-## Learning with an AI assistant
+## Exercises
 
-Using Claude Code, Codex or another coding agent? Open it in this repository. `AGENTS.md`
-(which `CLAUDE.md` imports) tells it to **tutor** you instead of solving the exercises: it
-asks questions, runs read-only `docker` commands and `dockerlings check --json` to see what
-went wrong, and gives hints step by step. It shows a full solution only if you ask for one.
-
-You can ask it to switch modes at any time:
-
-- **"Review mode"**: you write the solution, and it reviews it like a senior engineer would.
-- **"Pair mode"**: it writes part of a solution, and you finish it.
-
-## Made for
-
-- Beginners who want to understand Docker commands
-- Intermediate devs preparing for real-world container workflows
-- Anyone who learns best by breaking and fixing things
+| Exercises | You learn |
+|---|---|
+| core-01 to core-04 | Running containers, logs, exec and files |
+| core-05 to core-07 | Dockerfiles: COPY, EXPOSE, ENV and LABEL |
+| core-08 and core-09 | Volumes and bind mounts |
+| core-10 and core-11 | Networks and published ports |
+| core-12 to core-14 | Docker Compose with several services, volumes and networks |
+| core-15 | Multi-stage builds |
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how the project is laid out and how to build, test and add
-exercises.
+See [CONTRIBUTING.md](CONTRIBUTING.md).

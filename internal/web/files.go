@@ -23,6 +23,9 @@ type File struct {
 	Lang    string `json:"lang"` // code fence language, may be empty
 	Content string `json:"content"`
 	Note    string `json:"note,omitempty"` // why the content is missing
+	// Version identifies the content (see fileVersion); a save sends it back.
+	Version  string `json:"version,omitempty"`
+	Editable bool   `json:"editable"` // the browser may edit it (see edit.go)
 }
 
 // hiddenFiles are the exercise's own files, not the learner's work. The hint
@@ -96,6 +99,8 @@ func readFile(path, rel string, d fs.DirEntry) File {
 			f.Note = "binary file"
 		} else {
 			f.Content = string(data)
+			f.Version = fileVersion(data)
+			f.Editable = isEditable(rel)
 		}
 	}
 	return f
