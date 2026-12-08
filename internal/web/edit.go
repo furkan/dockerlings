@@ -36,7 +36,6 @@ var (
 )
 
 var (
-	errBadPath     = errors.New("that is not a file in this exercise")
 	errNotEditable = errors.New("this file can't be edited in the browser")
 	errConflict    = errors.New("the file changed on disk after you opened it")
 	errTooLarge    = fmt.Errorf("files over %d KB can't be saved here", maxFileSize/1024)
@@ -62,14 +61,21 @@ func fileVersion(data []byte) string {
 }
 
 // creatable lists the files the learner may still create in dir: the ones
-// from creatableFiles that don't exist yet and that the exercise names.
-func creatable(dir string) []string {
+// from creatableFiles that the exercise names and that it doesn't have yet,
+// anywhere. core-13 names "app/Dockerfile": offering a root Dockerfile there
+// would send the learner to a file Compose never reads. files is the
+// directory's listing (learnerFiles). Names compare without case, as macOS
+// and Windows do.
+func creatable(dir string, files []File) []string {
 	prompt, _ := os.ReadFile(filepath.Join(dir, "prompt.md"))
 	check, _ := os.ReadFile(filepath.Join(dir, "check.sh"))
 	out := []string{}
 	for _, name := range creatableFiles {
-		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+		if slices.ContainsFunc(files, func(f File) bool { return strings.EqualFold(path.Base(f.Path), name) }) {
 			continue
+		}
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+			continue // beyond the listing's cap
 		}
 		if bytes.Contains(prompt, []byte(name)) || bytes.Contains(check, []byte(name)) {
 			out = append(out, name)
@@ -79,54 +85,40 @@ func creatable(dir string) []string {
 }
 
 // saveFile writes content to rel in the exercise directory dir. version is
-// the fileVersion the page read, or "" to create a new file. It refuses paths
-// outside dir, symlinks, files outside the allowlist, and a file that changed
-// since version. It keeps the file's mode (run-containers.sh stays
-// executable) and its line endings, except that shell scripts always get LF:
-// bash fails on CRLF.
+// the fileVersion the page read, or "" to create a new file. It refuses a
+// file that changed since version. It keeps the file's mode
+// (run-containers.sh stays executable) and its line endings, except that
+// shell scripts always get LF: bash fails on CRLF.
+//
+// It saves only what the listing offers, matched by its exact path: an
+// editable file from learnerFiles, or a name from creatable. The listing's
+// names come from walking the directory, so no other spelling reaches a
+// file: not Check.sh for check.sh on case-insensitive macOS and Windows, not
+// a path through a symlinked folder or out of the exercise.
 func saveFile(dir, rel, content, version string) (File, error) {
-	if rel == "" || rel == "." || strings.Contains(rel, `\`) || path.IsAbs(rel) ||
-		path.Clean(rel) != rel || rel == ".." || strings.HasPrefix(rel, "../") {
-		return File{}, errBadPath
-	}
-	// Every directory on the way must be a real directory, not a symlink
-	// that leads out of the exercise.
-	parts := strings.Split(rel, "/")
-	cur := dir
-	for _, p := range parts[:len(parts)-1] {
-		cur = filepath.Join(cur, p)
-		info, err := os.Lstat(cur)
-		if err != nil || !info.IsDir() {
-			return File{}, errBadPath
-		}
-	}
-
+	files := learnerFiles(dir)
+	i := slices.IndexFunc(files, func(f File) bool { return f.Path == rel })
 	target := filepath.Join(dir, filepath.FromSlash(rel))
 	mode := fs.FileMode(0o644)
 	crlf := false
-	info, err := os.Lstat(target)
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		if version != "" {
-			return File{}, errConflict // deleted since the page read it
-		}
-		if !slices.Contains(creatable(dir), rel) {
-			return File{}, errNotEditable
-		}
-	case err != nil:
-		return File{}, err
-	case !info.Mode().IsRegular() || !isEditable(rel):
+	case i < 0 && version != "":
+		return File{}, errConflict // gone since the page read it
+	case i < 0 && !slices.Contains(creatable(dir, files), rel):
 		return File{}, errNotEditable
+	case i < 0:
+		// a new file
+	case !files[i].Editable:
+		return File{}, errNotEditable
+	case version != files[i].Version:
+		return File{}, errConflict // also: create, but it exists now
 	default:
-		old, err := os.ReadFile(target)
-		if err != nil {
-			return File{}, err
-		}
-		if version != fileVersion(old) {
-			return File{}, errConflict // also: create, but it exists now
+		info, err := os.Lstat(target)
+		if err != nil || !info.Mode().IsRegular() {
+			return File{}, errConflict // replaced since the walk
 		}
 		mode = info.Mode().Perm()
-		crlf = bytes.Contains(old, []byte("\r\n"))
+		crlf = strings.Contains(files[i].Content, "\r\n")
 	}
 
 	if len(content) > maxFileSize {

@@ -320,7 +320,9 @@ function openEditor(f, isNew) {
     }
   });
 
-  state.editing = { path: f.path, version: f.version || "", original: f.content || "", isNew, conflict: false, saving: false, el: { text, save, note } };
+  // original is what the box holds, not f.content: a text box turns CRLF into
+  // LF, so a Windows file would otherwise look edited as soon as it opens.
+  state.editing = { path: f.path, version: f.version || "", original: text.value, isNew, conflict: false, saving: false, el: { text, save, note } };
   text.focus();
 }
 

@@ -202,7 +202,8 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := course.Dir(ex)
-	writeJSON(w, map[string]any{"dir": dir, "files": learnerFiles(dir), "creatable": creatable(dir)})
+	files := learnerFiles(dir)
+	writeJSON(w, map[string]any{"dir": dir, "files": files, "creatable": creatable(dir, files)})
 }
 
 // handleSaveFile saves one exercise file from the browser:
@@ -210,7 +211,7 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 //	{"path": "Dockerfile", "content": "...", "version": "<from the listing>"}
 //
 // An empty version creates the file. It answers with the saved file, or 400
-// (bad path or content), 403 (not on the allowlist), 409 (changed on disk
+// (not text), 403 (not on the allowlist), 409 (changed on disk
 // since the page read it) or 413 (too large). See edit.go for the rules.
 func (s *Server) handleSaveFile(w http.ResponseWriter, r *http.Request) {
 	_, ex, ok := s.exercise(w, r)
@@ -232,7 +233,7 @@ func (s *Server) handleSaveFile(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		writeJSON(w, f)
-	case errors.Is(err, errBadPath), errors.Is(err, errBadContent):
+	case errors.Is(err, errBadContent):
 		writeError(w, http.StatusBadRequest, err)
 	case errors.Is(err, errNotEditable):
 		writeError(w, http.StatusForbidden, err)

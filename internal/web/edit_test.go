@@ -88,11 +88,15 @@ func TestEditRefusals(t *testing.T) {
 		path, version string
 		want          int
 	}{
-		{"../../dockerlings.toml", "", 400},
-		{"/etc/passwd", "", 400},
-		{"app/../Dockerfile", "", 400},
-		{`app\x.py`, "", 400},
-		{"away/secret.py", "", 400}, // through a symlinked directory
+		// Only paths the listing offers can be saved, so none of these
+		// reaches a file.
+		{"../../dockerlings.toml", "", 403},
+		{"/etc/passwd", "", 403},
+		{"app/../Dockerfile", "", 403},
+		{`app\x.py`, "", 403},
+		{"away/secret.py", "", 403}, // through a symlinked directory
+		{"Check.sh", "", 403},       // check.sh on macOS and Windows, which ignore case
+		{"DOCKERFILE", "", 403},     // the same, for an existing file
 		{"link.py", "", 403},        // a symlink
 		{"check.sh", "", 403},       // the exercise's own
 		{"logs.txt", files["logs.txt"].Version, 403},
@@ -170,5 +174,24 @@ func TestSaveNeedsCSRFHeader(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusForbidden {
 		t.Fatalf("a save without %s must be refused, got %d", csrfHeader, res.StatusCode)
+	}
+}
+
+// core-13 names app/Dockerfile, which it has: a root Dockerfile is not
+// offered, since Compose would never read it.
+func TestCreatableSkipsNamesThatExistDeeper(t *testing.T) {
+	srv := httptest.NewServer(fakeRepo(t, "").Handler())
+	defer srv.Close()
+	dir := filepath.Join("exercises", "x")
+	must(t, os.Remove(filepath.Join(dir, "Dockerfile")))
+	must(t, os.MkdirAll(filepath.Join(dir, "app"), 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, "app", "Dockerfile"), []byte("FROM python\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(dir, "prompt.md"), []byte("Use the `Dockerfile` in `app/`.\n"), 0o644))
+
+	if _, creatable := listing(t, srv); len(creatable) != 0 {
+		t.Fatalf("creatable = %v, want none: app/Dockerfile exists", creatable)
+	}
+	if code, _ := save(t, srv, "Dockerfile", "FROM busybox\n", ""); code != http.StatusForbidden {
+		t.Fatalf("creating a root Dockerfile: got %d, want 403", code)
 	}
 }
