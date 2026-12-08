@@ -13,6 +13,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -46,6 +47,8 @@ type Server struct {
 
 	mu         sync.Mutex
 	lastResult map[string]*course.Result // by exercise id, for the assistant bundle
+
+	saveMu sync.Mutex // see handleSaveFile
 }
 
 // New returns a server for the given exercises. It reads exercise files and
@@ -68,6 +71,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/exercises/{id}", s.handleExercise)
 	mux.HandleFunc("GET /api/exercises/{id}/hint", s.handleHint)
 	mux.HandleFunc("GET /api/exercises/{id}/files", s.handleFiles)
+	mux.HandleFunc("POST /api/exercises/{id}/files", s.handleSaveFile)
 	mux.HandleFunc("GET /api/exercises/{id}/assistant", s.handleAssistant)
 	mux.HandleFunc("POST /api/exercises/{id}/check", s.handleCheck)
 	mux.HandleFunc("GET /api/docker", s.handleDocker)
@@ -197,7 +201,48 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, map[string]any{"dir": course.Dir(ex), "files": learnerFiles(course.Dir(ex))})
+	dir := course.Dir(ex)
+	writeJSON(w, map[string]any{"dir": dir, "files": learnerFiles(dir), "creatable": creatable(dir)})
+}
+
+// handleSaveFile saves one exercise file from the browser:
+//
+//	{"path": "Dockerfile", "content": "...", "version": "<from the listing>"}
+//
+// An empty version creates the file. It answers with the saved file, or 400
+// (bad path or content), 403 (not on the allowlist), 409 (changed on disk
+// since the page read it) or 413 (too large). See edit.go for the rules.
+func (s *Server) handleSaveFile(w http.ResponseWriter, r *http.Request) {
+	_, ex, ok := s.exercise(w, r)
+	if !ok {
+		return
+	}
+	var req struct{ Path, Content, Version string }
+	r.Body = http.MaxBytesReader(w, r.Body, 4*maxFileSize) // JSON escaping can double the size
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, errors.New("the request is not a file to save"))
+		return
+	}
+
+	// One save at a time: its version check and write must not interleave
+	// with another tab's.
+	s.saveMu.Lock()
+	f, err := saveFile(course.Dir(ex), req.Path, req.Content, req.Version)
+	s.saveMu.Unlock()
+	switch {
+	case err == nil:
+		writeJSON(w, f)
+	case errors.Is(err, errBadPath), errors.Is(err, errBadContent):
+		writeError(w, http.StatusBadRequest, err)
+	case errors.Is(err, errNotEditable):
+		writeError(w, http.StatusForbidden, err)
+	case errors.Is(err, errConflict):
+		writeError(w, http.StatusConflict, err)
+	case errors.Is(err, errTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, err)
+	default:
+		writeError(w, http.StatusInternalServerError, fmt.Errorf("could not save %s: %w", req.Path, err))
+	}
 }
 
 func (s *Server) handleAssistant(w http.ResponseWriter, r *http.Request) {

@@ -23,6 +23,8 @@ const state = {
   detailsOpen: false,
   dockerKey: "",
   filesKey: "",
+  files: null,        // the last /files listing
+  editing: null,      // { path, version, original, isNew, conflict, saving, el } while a file is open
 };
 
 // ── Helpers ─────────────────────────────────────────────────
@@ -182,12 +184,19 @@ function pickerKey(e) {
 
 async function select(id, tab) {
   if (!exById(id)) id = state.course.current || state.course.exercises[0].id;
+  if (state.exercise && id !== state.exercise.id && !leaveEditor()) {
+    writeURL(); // stay, and put the address back
+    return;
+  }
   // Load unless this exercise is already the one shown. Comparing with
   // state.id is not enough: it changes before the fetch, which can fail.
   if (state.exercise?.id !== id) {
     state.id = id;
     state.dockerKey = "";
     state.filesKey = "";
+    // Loading, not the last exercise's containers, until the poll answers.
+    $("docker-sum").textContent = "";
+    $("docker-body").replaceChildren(h("div", { class: "skel", "aria-label": "Loading your containers" }, h("i"), h("i"), h("i")));
     state.detailsOpen = false;
     renderSwitch();
     renderBusy();
@@ -231,17 +240,141 @@ async function loadFiles() {
   const id = state.id;
   const data = await api(`/api/exercises/${id}/files`);
   if (id !== state.id) return;
+  state.files = data;
+  const ed = state.editing;
+  if (ed) {
+    // Never redraw under the learner's typing; only say if the file moved on disk.
+    const now = data.files.find((f) => f.path === ed.path);
+    if (!ed.conflict && (ed.isNew ? !!now : !now || now.version !== ed.version)) showConflict();
+    return;
+  }
   const key = JSON.stringify(data);
   if (key === state.filesKey) return;
   state.filesKey = key;
-  $("panel-files").replaceChildren(
-    h("p", { class: "files-note" }, `What is in ${data.dir} right now. Edit in your own editor; this follows along.`),
-    ...(data.files.length
-      ? data.files.map((f) => h("div", { class: "file" },
-          h("div", { class: "file-name" }, h("code", {}, f.path), f.lang && h("span", { class: "lang" }, f.lang)),
-          f.note ? h("p", { class: "note" }, f.note) : h("pre", {}, h("code", {}, f.content || " "))))
-      : [h("p", { class: "files-note" }, "This exercise starts with an empty directory.")]),
-  );
+  renderFiles(data);
+}
+
+function renderFiles(data) {
+  const parts = [h("p", { class: "files-note" }, `What is in ${data.dir} right now. Edit it here or in your own editor; this follows along.`)];
+  if (!data.files.length) parts.push(h("p", { class: "files-note" }, "This exercise starts with an empty directory."));
+  for (const f of data.files) parts.push(fileBlock(f));
+  if (data.creatable.length) {
+    parts.push(h("div", { class: "create" }, "This exercise asks for ",
+      data.creatable.map((name) => h("button", { class: "btn", type: "button", onclick: () => openEditor({ path: name, content: "", version: "" }, true) }, `Create ${name}`))));
+  }
+  $("panel-files").replaceChildren(...parts);
+}
+
+function fileBlock(f) {
+  return h("div", { class: "file", "data-path": f.path },
+    h("div", { class: "file-name" }, h("code", {}, f.path), f.lang && h("span", { class: "lang" }, f.lang),
+      f.editable && h("button", { class: "btn btn--text btn--edit", type: "button", "aria-label": `Edit ${f.path}`, onclick: () => openEditor(f, false) }, "Edit")),
+    f.note ? h("p", { class: "note" }, f.note) : h("pre", {}, h("code", {}, f.content || " ")));
+}
+
+// ── Editing a file ──────────────────────────────────────────
+
+const saveKeys = /Mac|iPhone|iPad/.test(navigator.platform) ? "\u2318\u00a0S" : "Ctrl+S";
+const isDirty = () => !!state.editing && state.editing.el.text.value !== state.editing.original;
+
+// leaveEditor closes the editor before something replaces it, asking first if
+// there are unsaved changes. It reports whether it is fine to go on.
+function leaveEditor() {
+  if (!state.editing) return true;
+  if (isDirty() && !window.confirm(`Discard your changes to ${state.editing.path}?`)) return false;
+  state.editing = null;
+  state.filesKey = "";
+  return true;
+}
+
+function openEditor(f, isNew) {
+  if (!leaveEditor()) return;
+  renderFiles(state.files); // a clean list, then the editor where the file is
+  const panel = $("panel-files");
+  let block = [...panel.querySelectorAll(".file")].find((b) => b.dataset.path === f.path);
+  if (!block) { // a new file: put it above the create buttons
+    block = h("div", { class: "file", "data-path": f.path },
+      h("div", { class: "file-name" }, h("code", {}, f.path), h("span", { class: "lang" }, "new file")));
+    panel.insertBefore(block, panel.querySelector(".create"));
+  }
+  block.querySelector(".btn--edit")?.remove();
+  block.querySelector("pre, .note")?.remove();
+
+  const lines = (f.content || "").split("\n").length;
+  const text = h("textarea", {
+    class: "editor-text", spellcheck: "false", autocapitalize: "off", autocomplete: "off",
+    rows: String(Math.min(30, Math.max(6, lines + 2))), "aria-label": `Contents of ${f.path}`,
+  });
+  text.value = f.content || "";
+  const save = h("button", { class: "btn", type: "button", onclick: saveEditor }, "Save ", h("kbd", {}, saveKeys));
+  const cancel = h("button", { class: "btn btn--text", type: "button", onclick: () => { if (leaveEditor()) loadFiles().catch(() => {}); } }, "Cancel");
+  const note = h("p", { class: "editor-note", role: "status" });
+  block.append(h("div", { class: "editor" }, text, h("div", { class: "editor-bar" }, save, cancel, note)));
+  text.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      saveEditor();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      if (leaveEditor()) loadFiles().catch(() => {});
+    }
+  });
+
+  state.editing = { path: f.path, version: f.version || "", original: f.content || "", isNew, conflict: false, saving: false, el: { text, save, note } };
+  text.focus();
+}
+
+function showConflict() {
+  const ed = state.editing;
+  ed.conflict = true;
+  ed.el.note.className = "editor-note warn";
+  ed.el.note.replaceChildren(
+    "This file changed on disk after you opened it, so Save won’t overwrite it. Copy your changes, then ",
+    h("button", { class: "btn btn--text", type: "button", onclick: reloadEditor }, "reload it"), ".");
+}
+
+// reloadEditor reopens the file as it is on disk now, dropping the edits.
+async function reloadEditor() {
+  const path = state.editing.path;
+  state.editing = null;
+  state.filesKey = "";
+  await loadFiles();
+  const f = state.files.files.find((x) => x.path === path);
+  if (f && f.editable) openEditor(f, false);
+}
+
+async function saveEditor() {
+  const ed = state.editing;
+  if (!ed || ed.saving) return;
+  const id = state.id;
+  ed.saving = true;
+  ed.el.save.disabled = true;
+  ed.el.note.className = "editor-note";
+  ed.el.note.textContent = "Saving…";
+  try {
+    const res = await fetch(`/api/exercises/${id}/files`, {
+      method: "POST",
+      headers: { "X-Dockerlings": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ path: ed.path, content: ed.el.text.value, version: ed.version }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (res.status === 409) {
+      ed.saving = false;
+      ed.el.save.disabled = false;
+      showConflict();
+      return;
+    }
+    if (!res.ok) throw new Error(out.error || res.statusText);
+    state.editing = null;
+    state.filesKey = "";
+    await loadFiles();
+    toast(`Saved ${ed.path}. Press c to check it.`);
+  } catch (err) {
+    ed.saving = false;
+    ed.el.save.disabled = false;
+    ed.el.note.className = "editor-note warn";
+    ed.el.note.textContent = `Not saved: ${err.message}`;
+  }
 }
 
 // ── The status line ─────────────────────────────────────────
@@ -364,6 +497,10 @@ async function runCheck() {
   // ex.id !== state.id: another exercise is still loading, and the switcher
   // already names it; checking ex would check the wrong one.
   if (state.running || !ex || ex.id !== state.id || ex.state === "locked") return;
+  if (isDirty()) {
+    toast(`Save ${state.editing.path} first: the check reads the files on disk.`);
+    return;
+  }
   const id = ex.id;
   const c = { phase: "running", steps: [], output: "", result: null, error: "" };
   state.checks[id] = c;
@@ -672,6 +809,7 @@ function wire() {
     else if (e.key === "Escape") closePicker(true);
   });
   window.addEventListener("hashchange", route);
+  window.addEventListener("beforeunload", (e) => { if (isDirty()) e.preventDefault(); });
   window.addEventListener("focus", () => loadCourse().then(() => {
     if (state.exercise && !state.running) { state.exercise.state = exById(state.exercise.id).state; renderStatus(); }
   }).catch(() => {}));
